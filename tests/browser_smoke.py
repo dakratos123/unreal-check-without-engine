@@ -1,0 +1,32 @@
+"""Optional offline UI test. Requires Playwright and Chrome or Chromium."""
+import shutil
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+root = Path(__file__).resolve().parents[1]
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path=shutil.which("google-chrome") or shutil.which("chromium"))
+    for width in (360, 1280):
+        page = browser.new_page(viewport={"width": width, "height": 760}, offline=True)
+        page.set_default_timeout(10000)
+        page.on("pageerror", lambda err: print(err))
+        page.goto((root/"index.html").as_uri())
+        page.click("#demo")
+        page.wait_for_selector("text=4 findings")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.set_input_files("#files", root/"tests/Fine/Source/Fine/Door.h")
+        page.wait_for_selector("text=0 findings")
+        page.set_input_files("#folder", root/"tests/Broken")
+        page.wait_for_selector("text=Move the generated include")
+        page.click("summary")
+        page.fill("#code", '#include "Example.generated.h"\nUCLASS()\nclass AExample { GENERATED_BODY() };')
+        page.click("#check")
+        page.wait_for_selector("text=0 findings")
+        with page.expect_download() as download:
+            page.click("#save")
+        assert "0 findings" in download.value.path().read_text()
+        page.set_input_files("#files", {"name":"large.h", "mimeType":"text/plain", "buffer":b" " * 4194305})
+        page.wait_for_selector("text=1 skipped")
+        page.close()
+        print("Offline browser checks passed at", width)
+    browser.close()

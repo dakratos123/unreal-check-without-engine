@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Unreal Check • Offline</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101820;color:#eef6ff;font:16px/1.5 system-ui,sans-serif}
+main{width:min(920px,92%);margin:5vh auto}header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #334453;padding-bottom:18px}
+strong{font-size:19px}small{color:#8ce4cb;font-weight:650}h1{font-size:clamp(28px,5vw,44px);line-height:1.1;letter-spacing:-.04em;margin:36px 0 10px}
+p{color:#bfd0de;max-width:70ch;margin:0 0 20px}button{background:#263b4b;color:inherit;border:1px solid #506679;padding:11px 16px;border-radius:8px;font:inherit;font-weight:600;cursor:pointer}
+button.primary{background:#8ce4cb;color:#102825;border-color:transparent}button:hover{filter:brightness(1.13)}button:disabled{opacity:.55}
+section{margin:24px 0;padding:clamp(14px,3vw,26px);border:1px solid #334655;background:#182530;border-radius:14px}
+summary{cursor:pointer;color:#abdbff}details{margin-top:20px}textarea,input[type=text]{font:15px monospace;background:#0c141d;color:#eef6ff;border:1px solid #526779;border-radius:6px;padding:10px;width:100%;margin:7px 0}
+#status{font-weight:650;overflow-wrap:anywhere;flex:1;min-width:170px}pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;color:#ffd9a8;max-height:55vh;overflow:auto}pre:empty{display:none}progress{width:100%;accent-color:#8ce4cb}
+</style></head>
+<body><main>
+<header><strong>Unreal Check</strong><small>● Offline &nbsp; / &nbsp; Browser edition</small></header>
+<h1>Check your UE5 headers</h1>
+<p>Choose a Source folder, select individual headers or paste a header below. Your code stays on this device.</p>
+<section>
+<div class="row">
+<input hidden id="folder" type="file" webkitdirectory multiple>
+<input hidden id="files" type="file" multiple>
+<button id="pickFolder" class="primary">Choose folder</button>
+<button id="pickFiles">Choose files</button>
+<button id="demo">Try example</button></div>
+<details id="paste"><summary>Paste C++ code</summary>
+<label>Header filename<input type="text" id="filename" value="Example.h"></label>
+<label>Header contents<textarea rows="7" id="code" spellcheck="false"></textarea></label>
+<button id="check" class="primary">Check header</button></details>
+</section>
+<section>
+<div class="row"><div id="status" role="status">Ready for .h and .hpp files</div>
+<button id="stop" hidden>Stop</button><button id="save" hidden>Save report</button></div>
+<progress id="progress" hidden></progress><pre id="output"></pre>
+</section>
+<p>This lightweight scan checks generated includes, class and struct bodies, and common RPC declaration errors. It cannot verify implementations, replication across files or C++ types. Use the Python edition for deeper checks.</p>
+<p>Scans one header at a time. Files above 4 MiB and generated or third-party folders are skipped. A clean scan does not guarantee a successful build.</p>
+</main>
+<script>
+'use strict';
+const byId=id=>document.getElementById(id);
+const limit=4*1024*1024;
+function inspect(name,source,issue){
+  const blank=s=>s.replace(/[^\n]/g,' ');
+  const clean=source.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,s=>s[0]==='/'?blank(s):s);
+  const code=clean.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g,blank);
+  const lines=code.split('\n');
+  const offsets=[0];
+  for(let i=0;i<lines.length;i++)offsets.push(offsets[i]+lines[i].length+1);
+  function warn(pos,msg){
+    let lo=0,hi=offsets.length-1;
+    while(lo+1<hi){const mid=(lo+hi)>>1;if(offsets[mid]<=pos)lo=mid;else hi=mid;}
+    issue(name+':'+(lo+1)+'  '+msg);
+  }
+  const first=code.search(/^[ \t]*U(?:CLASS|STRUCT|INTERFACE|ENUM)\s*\(/m);
+  if(first>=0){
+    const header=name.split(/[\\/]/).pop().replace(/\.h(pp)?$/i,'')+'.generated.h';
+    let generated=-1,last=-1;
+    for(const inc of clean.matchAll(/^[ \t]*#[ \t]*include[ \t]*["<]([^">\n]+)[">]/gm)){
+      last=inc.index;
+      if(inc[1]===header)generated=last;
+    }
+    if(generated<0)warn(first,'Missing #include "'+header+'"');
+    else if(generated!==last)warn(generated,'Move the generated include after all other includes.');
+  }
+  for(const decl of code.matchAll(/^[ \t]*U(?:CLASS|STRUCT)\s*\([^;{}]*?\)\s*(?:class|struct)\s+(?:\w+_API\s+)?(\w+)[^;{}]*\{/gm)){
+    const start=decl.index+decl[0].length;
+    let end=start,depth=1;
+    while(end<code.length&&depth){const c=code[end++];if(c==='{')depth++;if(c==='}')depth--;}
+    if(depth){warn(decl.index,decl[1]+': unmatched opening brace.');break;}
+    if(!/\bGENERATED_(?:UCLASS_|USTRUCT_)?BODY\s*\(\s*\)/.test(code.slice(start,end-1)))
+      warn(decl.index,decl[1]+': missing GENERATED_BODY().');
+  }
+  for(const fn of code.matchAll(/\bUFUNCTION\s*\(((?:[^()]|\([^()]*\))*)\)\s*([^;{}()]+)\(/g)){
+    const spec=fn[1].replace(/\([^()]*\)/g,'');
+    if(!/\b(Server|Client|NetMulticast)\b/i.test(spec))continue;
+    const label=fn[2].trim().split(/\s+/).pop();
+    if(!/\b(Reliable|Unreliable)\b/i.test(spec))warn(fn.index,label+': specify Reliable or Unreliable.');
+    if(!/\bvoid\s+\w+\s*$/.test(fn[2]))warn(fn.index,label+': RPCs must return void.');
+  }
+}
+function read(file){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=()=>reject(reader.error);
+    reader.readAsText(file);
+  });
+}
+let cancelled=false,report='';
+const buttons=['pickFolder','pickFiles','demo','check'];
+async function scan(list){
+  let checked=0,skipped=0,total=0,notes=[],last=Date.now();
+  cancelled=false;report='';
+  const status=byId('status'),progress=byId('progress');
+  const add=msg=>{total++;if(notes.length<500)notes.push(msg);};
+  buttons.forEach(id=>byId(id).disabled=true);
+  byId('output').textContent='';byId('save').hidden=true;byId('stop').hidden=false;
+  progress.max=Math.max(list.length,1);progress.value=0;progress.hidden=false;
+  status.textContent='Reading selection…';
+  try{
+    for(let i=0;i<list.length&&!cancelled;i++){
+      if(Date.now()-last>80){
+        progress.value=i;status.textContent='Checking '+(i+1)+' / '+list.length;
+        await new Promise(resolve=>setTimeout(resolve,0));last=Date.now();
+      }
+      const file=list[i],name=file.webkitRelativePath||file.name;
+      if(!/\.h(pp)?$/i.test(name)||/\.generated\.h$/i.test(name)||/(^|\/)(Intermediate|Binaries|Saved|DerivedDataCache|ThirdParty|\.git)\//i.test(name))continue;
+      if(file.size>limit){skipped++;add(name+' — skipped, larger than 4 MiB.');continue;}
+      try{inspect(name,await read(file),add);checked++;}
+      catch(e){skipped++;add(name+' — check incomplete: '+e.message);}
+    }
+    const summary=(cancelled?'Stopped. ':'')+(checked||skipped?
+      checked+' headers checked · '+total+' findings · '+skipped+' skipped':'No headers found. Select .h or .hpp files.');
+    if(total>notes.length)notes.push('Showing the first 500 findings. Select a smaller folder for more detail.');
+    status.textContent=summary;byId('output').textContent=notes.join('\n');
+    report='Unreal Check — browser header scan\n'+summary+'\n'+notes.join('\n');
+    byId('save').hidden=!(checked||skipped);
+  }finally{
+    buttons.forEach(id=>byId(id).disabled=false);
+    byId('stop').hidden=true;progress.hidden=true;
+  }
+}
+for(const id of ['folder','files']){
+  const input=byId(id);
+  const button=byId(id==='folder'?'pickFolder':'pickFiles');
+  if(id==='folder'&&!('webkitdirectory' in input))button.hidden=true;
+  button.onclick=()=>{input.value='';input.click();};
+  input.onchange=()=>scan(input.files);
+}
+byId('stop').onclick=()=>{cancelled=true;};
+byId('demo').onclick=()=>scan([new File(['UCLASS()\nclass ALamp : public AActor {\nUFUNCTION(Server) int32 Switch();\n};'],'Lamp.h')]);
+byId('check').onclick=()=>{
+  const text=byId('code').value;
+  if(!text.trim()){byId('code').focus();return;}
+  scan([new File([text],byId('filename').value.trim()||'Example.h')]);
+};
+byId('save').onclick=()=>{
+  const url=URL.createObjectURL(new Blob([report],{type:'text/plain;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download='UnrealCheck.txt';
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+};
+</script></body></html>

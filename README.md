@@ -1,10 +1,27 @@
 # unreal-check-without-engine
 
-Check Unreal Engine 5 C++ projects for common reflection, replication and RPC mistakes before you start a full build. The default check runs locally with Python 3.9+ and the standard library. It needs no Unreal installation, project generation or Python packages.
+Check Unreal Engine 5 C++ projects for common reflection, replication and RPC mistakes before you start a full build. Run a quick offline scan in your browser or use Python 3.9+ for the full reflection checks. It needs no Unreal installation, project generation or Python packages.
 
 **[Download the latest source ZIP](https://github.com/dakratos123/unreal-check-without-engine/archive/refs/heads/main.zip)** · [Quick start](#quick-start) · [Examples](#examples) · [Known limitations](#known-limitations) · [MIT license](LICENSE)
 
 Use this for quick feedback during development, code review or continuous integration. It reads your source files and prints findings to the terminal. A clean report still needs confirmation with UnrealHeaderTool and a real build.
+
+## Choose your edition
+
+| Device or requirement | Start here | Requirements |
+| --- | --- | --- |
+| Lightweight offline check, including low-memory laptops and Chromebooks | Extract the ZIP and open **index.html** in a browser | Modern JavaScript and local file access |
+| Phone or tablet | Open **index.html** in a browser that runs local HTML, then choose files or paste a header | Folder access varies. File previews on some devices block scripts. |
+| Windows desktop | Open **Start.cmd** or drop a project onto it | Python 3.9+ with Tkinter |
+| Linux or macOS desktop | Run `python3 desktop.py` | Python 3.9+ with Tkinter |
+| Terminal, CI or a computer without a desktop | Run `python3 unreal_check.py /path/to/project` | Standard Python 3.9+ |
+| Experimental C++ type checks | Add `--types` | Compatible clang++ and C++ standard library |
+
+### Browser quick start
+
+Open **index.html** after extracting the archive. Choose **Try example** to see four findings. Select your game's Source folder or choose individual .h or .hpp files. You can also paste code and set its filename. Choose **Save report** to download a text report. The page has no external scripts and works offline. If your device only previews HTML, use a browser that supports running local HTML.
+
+The browser checks generated includes, missing generated bodies and common RPC declaration errors. It reads one header at a time, skips files over 4 MiB and shows at most 500 findings. Select smaller folders on low-memory devices. No GPU or Unreal installation is required. For cross-file replication, inheritance, implementation checks and log summaries use the Python tools.
 
 ## Quick start
 
@@ -85,6 +102,8 @@ Open the indicated file relative to the folder you scanned. For the first findin
 The checker returns **0** when it reports no errors, **1** for reported errors, and **2** for invalid arguments or incomplete checks, including missing modules, empty modules or unavailable Clang when requested. Warnings alone do not fail a run. Check the module and file counts before relying on a successful result.
 
 ### Optional type checking
+
+On Windows, match Clang to your Visual Studio headers. If you see STL1000, install the compiler version listed in the error and check which clang++ is first on PATH. The VS 2026 headers used in CI require Clang 22 or newer.
 
 Install Clang with C++20 support and make sure `clang++` is on your PATH. Keep [ue_mock.h](ue_mock.h) next to the script.
 
