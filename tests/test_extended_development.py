@@ -74,3 +74,39 @@ End Object
         result=dev.assets(p)
         self.assertEqual(result['rgba8BaseLevelBytes'],8192*1024*4)
         self.assertEqual(len(result['review']),4)
+
+    def test_manager_and_generator(self):
+        import game_lab as lab
+        from unittest.mock import patch
+        project=self.game/'Game.uproject'
+        project.write_text('{"EngineAssociation":"5.6"}')
+        with patch.object(Path,'home',return_value=self.root):
+            lab.favorites(project)
+            data=lab.discover(self.root)
+            self.assertTrue(data[0]['favorite'])
+            self.assertEqual(data[0]['version'],'5.6')
+        dest=self.root/'generated'
+        self.assertEqual(lab.generate(self.game,dest)['classes'],1)
+        source=(dest/'UnrealCheckTests.cpp').read_text()
+        self.assertIn('ServerOpen',source)
+        self.assertIn('FUNC_NetServer',source)
+        with self.assertRaises(FileExistsError):
+            lab.generate(self.game,dest)
+
+    def test_network(self):
+        import game_lab as lab
+        from unittest.mock import patch
+        project=self.game/'Game.uproject'
+        project.write_text('{}')
+        with patch.object(lab,'editor',return_value='UnrealEditor'):
+            plan=lab.commands(project,self.root,'/Game/Test',4,125,3)
+            self.assertEqual(len(plan),5)
+            self.assertIn('-PktLoss=3',plan['client3'])
+            with self.assertRaises(ValueError):
+                lab.commands(project,self.root,'-invalid')
+        a,b=self.root/'a.log',self.root/'b.log'
+        a.write_text('UE_CHECK hunt.lock=1\n')
+        b.write_text('UE_CHECK hunt.lock=0\n')
+        self.assertIn('hunt.lock',lab.compare_logs({'a':a,'b':b})['mismatches'])
+        b.write_text('')
+        self.assertEqual(lab.compare_logs({'a':b,'b':b})['status'],'no comparable markers')
