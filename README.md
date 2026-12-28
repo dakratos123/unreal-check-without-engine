@@ -6,6 +6,12 @@ Check Unreal Engine 5 C++ projects for common reflection, replication and RPC mi
 
 Use this for quick feedback during development, code review or continuous integration. It reads your source files and prints findings to the terminal. A clean report still needs confirmation with UnrealHeaderTool and a real build.
 
+## Project tools
+
+[Open the guide](PROJECT_TOOLS.md) for the interactive dependency and impact map, Markdown documentation, AI context packs, replacement review, asset inventory, trusted engine builds, VS Code extension and custom rule packs.
+
+Try `python3 project_tools.py map tests/Fine --output map.html` and open the resulting file, or scan a project in the desktop app and choose **Tools**. The browser header checker remains a lightweight edition. All network downloads are opt-in.
+
 ## Review a project
 
 Open **Start.cmd** on Windows or run `python3 desktop.py`. The [Actions runs](https://github.com/dakratos123/unreal-check-without-engine/actions/workflows/tests.yml) also provide a Windows executable in **UnrealCheck-Windows** for successful builds. Extract the artifact before running. The source ZIP uses Python. Keep the entire tool directory together.
@@ -201,8 +207,8 @@ Replace the example path with the actual game checkout. Pin the tool to a review
 This ZIP contains source code. The GitHub Actions workflow runs tests on Linux and Windows. macOS verification is deferred. It also checks the offline browser interface and builds a Windows artifact after the Windows tests pass. For a local Windows build, run these commands from the extracted folder with Python 3.12 and Tkinter installed.
 
     py -3.12 -m venv .venv
-    .venv\Scripts\python.exe -m pip install pyinstaller
-    .venv\Scripts\python.exe -m PyInstaller --onefile --windowed --name UnrealCheck --add-data "ue_mock.h:." desktop.py
+    .venv\Scripts\python.exe -m pip install pyinstaller tkinterdnd2
+    .venv\Scripts\python.exe -m PyInstaller --collect-all tkinterdnd2 --onefile --windowed --name UnrealCheck --add-data "ue_mock.h:." desktop.py
 
 The result is dist/UnrealCheck.exe. The basic packaged scan bundles Python. Experimental type checking still needs a local clang++ installation.
 
