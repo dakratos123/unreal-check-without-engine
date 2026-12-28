@@ -109,9 +109,9 @@ jobs:
           findstr /C:"Game Test" setup-output.txt
 
   release:
-    name: Publish v0.1.0
+    name: Publish v0.2.0
     needs: [test, browser, vscode, mcp]
-    if: github.event_name == 'push' && github.repository == 'dakratos123/unreal-check-without-engine' && github.ref == 'refs/heads/main' && github.event.before == '5a797568a71f18d027bd8ef689d09b84de3c2f60'
+    if: github.event_name == 'push' && github.repository == 'dakratos123/unreal-check-without-engine' && github.ref == 'refs/heads/main' && github.event.before == 'df9a8d0488ad152c789e9bbcf0f71b6743d0ad0d'
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -130,8 +130,9 @@ jobs:
           gh run download "$GITHUB_RUN_ID" -n UnrealCheck-VSCode -D public
           test -s windows/UnrealCheck.exe
           test -s public/UnrealCheck.vsix
-          cp LICENSE README.md ASSISTANT.md PROJECT_TOOLS.md windows/
-          zip -qj public/UnrealCheck-Windows-x64.zip windows/*
+          cp -r LICENSE README.md ASSISTANT.md PROJECT_TOOLS.md GAME_TOOLS.md examples windows/
+          (cd windows && zip -qr ../public/UnrealCheck-Windows-x64.zip .)
+          zip -qr public/UnrealCheck-EditorPlugin.zip UnrealCheck GAME_TOOLS.md LICENSE
           zip -qj public/UnrealCheck-Browser.zip index.html LICENSE
           git archive --prefix=UnrealCheck-Source/ --format=zip -o public/UnrealCheck-Source.zip HEAD
           cd public
@@ -143,4 +144,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create v0.1.0 public/* --target "$GITHUB_SHA" --title "Unreal Check v0.1.0" --notes-file RELEASE.md
+          gh release create v0.2.0 public/* --target "$GITHUB_SHA" --title "Unreal Check v0.2.0" --notes-file RELEASE.md
