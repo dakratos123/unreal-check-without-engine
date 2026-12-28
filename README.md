@@ -6,6 +6,57 @@ Check Unreal Engine 5 C++ projects for common reflection, replication and RPC mi
 
 Use this for quick feedback during development, code review or continuous integration. It reads your source files and prints findings to the terminal. A clean report still needs confirmation with UnrealHeaderTool and a real build.
 
+## Review a project
+
+Open **Start.cmd** on Windows or run `python3 desktop.py`. The [Actions runs](https://github.com/dakratos123/unreal-check-without-engine/actions/workflows/tests.yml) also provide a Windows executable in **UnrealCheck-Windows** for successful builds. Extract the artifact before running. The source ZIP uses Python. Keep the entire tool directory together.
+
+1. Choose a project or folder. Leave **C++** selected for an offline rules scan. Select **Čeština** for Czech controls. Technical messages stay in English.
+2. Select **Scan**. Expand a file and pick a finding to see the source. Double-click to launch the selected editor. Its command (`code`, `rider` or `devenv`) must be available on PATH.
+3. Enable **Scan on save** to poll sources and descriptors roughly every two seconds after the first scan. Disable it for expensive checks. The **New** filter compares the last run with matching settings. The first run establishes the baseline. The history view compares the current report against up to ten local reports. A plus counts new messages and a minus counts resolved messages.
+4. **Copy for AI** copies visible findings with short source excerpts to the clipboard. Review the text for private data before sharing. The scanner makes no AI calls. **Export** saves the full scan, including findings hidden by the view filter.
+5. For eligible headers, choose **Fix** or **Fix All Safe Issues** and read the diff before confirming. The latter covers the visible list. Undo restores the latest batch if files still match. Backups and desktop history live under `~/.unreal-check/<project-path-hash>/`. Backups contain source, so protect this directory. Removing it also removes undo history.
+
+### What the additional warnings mean
+
+| Area | Scope and next step |
+| --- | --- |
+| Modules | Check literal module names in Build.cs, local includes, cyclic includes and a small set of engine header mappings. Check module-qualified and explicit relative paths for missing headers. Review visibility and conditional dependencies manually. |
+| Plugins | Inspect descriptor JSON, repeated entries, disabled plugin dependencies and enabled plugins without a local descriptor. External engine plugins can be valid. |
+| C++ | Compare simple method parameters, const and return types with declarations. Review unreferenced private methods and matching long method bodies before removing anything. |
+| Lifetime | Check raw Unreal references, direct null use, immediate reuse after delete, unused allocations and suspicious array indices. Verify ownership and bounds along the actual execution path. |
+| Multiplayer | Inspect replication setup, reliable calls in Tick, direct implementation calls, multicast authority and client changes to replicated fields. Verify server and client behavior in multiplayer tests. |
+| Performance | Look for blocking calls, repeated casts, actor queries, allocation in Tick and loops with no visible exit. Measure the actual cost in the engine. |
+| Engine version | Automatically read numeric EngineAssociation from a .uproject or set --ue 5.6. Custom GUIDs need a manual selection. Initial migration checks cover ANY_PACKAGE for 5.1+ and boolean shrinking arguments in SetNum variants for 5.5+. |
+
+These checks flag patterns for review. They do not reconstruct every C++ control path or engine version. The optional **Clang + AST** mode adds a second pass for successfully parsed .cpp files containing Tick. It checks Clang syntax trees for heap allocation and dynamic casts in Tick methods. It uses the same mock headers as --types. Only use Clang on trusted code. No engine installation is required.
+
+### Command examples
+
+Run from the tool folder. Replace the game path and keep output files separate from the sources.
+
+```sh
+python3 unreal_check.py ../Game --ue 5.6 --ast
+python3 unreal_check.py ../Game --format json --output before.json
+python3 unreal_check.py ../Game --baseline before.json
+python3 unreal_check.py ../Game --changed HEAD
+python3 unreal_check.py ../Game --format ai
+python3 unreal_check.py ../Game --format sarif --output results.sarif
+python3 unreal_check.py ../Game --preview
+python3 unreal_check.py ../Game --fix
+python3 unreal_check.py ../Game --undo
+```
+
+- **--changed REF** retains project-wide context and filters findings to modified, staged and untracked paths relative to a Git commit. It still parses the project. Removed files have no lines to report. Use a full scan to see indirect effects in unchanged files.
+- **--baseline** compares by relative path, severity and message, ignoring line movement and preserving duplicates. Compare reports made with the same settings. **--output** replaces the target file. Use **--sarif-prefix Source/** if the scanned root is the repository's Source directory.
+- **--preview** is read-only. **--fix** writes immediately and scans again. Both support adding or moving a generated include in simple headers with an unconditional include block. Conditional includes, complex comments and ambiguous headers are skipped. Always review the diff and run a real build.
+- **--undo** restores the latest batch for this path. If a file changed afterward, use the backup path printed in the error to compare manually.
+
+### Optional integration for a game repository
+
+Run `python3 integrations/install_hooks.py /path/to/Game` once from a stable installation. The script refuses to overwrite existing hooks. The pre-commit hook scans a temporary copy of the staged snapshot. The pre-push hook checks each outgoing tip. These checks require Git and a trusted repository, may be expensive on large asset trees and can block commits or pushes on errors. To uninstall, remove only the two installed files printed by the script after verifying their Unreal Check marker.
+
+For GitHub Actions, copy [the example workflow](integrations/unreal-check.yml) to the game's .github/workflows directory. Pin the checker checkout to a reviewed commit. The example runs on push and pull requests, then uploads SARIF to GitHub Code Scanning. This needs Code Scanning enabled and permission to upload results. Remove the upload step and security-events permission if unavailable. No game repository is modified by installing the checker itself.
+
 ## Choose your edition
 
 | Device or requirement | Start here | Requirements |
@@ -31,7 +82,7 @@ The browser checks generated includes, missing generated bodies and common RPC d
 
 ### Desktop window
 
-On Windows, double-click **Start.cmd** or drop a .uproject file, .uplugin file or folder onto it. Choose **Scan** to see findings and **Save report** to keep an HTML, JSON or text copy. On macOS or Linux run `python3 desktop.py`. The desktop window requires Tkinter. If your Python distribution omits Tk, the command line still works.
+On Windows, double-click **Start.cmd** or drop a .uproject file, .uplugin file or folder onto it. Choose **Scan** to see findings and **Export** to keep an HTML, JSON, SARIF or text copy. On macOS or Linux run `python3 desktop.py`. The desktop window requires Tkinter. If your Python distribution omits Tk, the command line still works.
 
 Keep the experimental type check off for your first run. First try the tests/Fine folder, then tests/Broken, then your own project. Keep the tool outside your project.
 
@@ -99,7 +150,7 @@ Open the indicated file relative to the folder you scanned. For the first findin
 | `--format text`, `json` or `html` | Select the report format. Text is the default. |
 | `--help` | Show command syntax. |
 
-The checker returns **0** when it reports no errors, **1** for reported errors, and **2** for invalid arguments or incomplete checks, including missing modules, empty modules or unavailable Clang when requested. Warnings alone do not fail a run. Check the module and file counts before relying on a successful result.
+The checker returns **0** when it reports no errors, **1** for reported errors, and **2** for invalid arguments or incomplete checks, including missing modules, empty projects or unavailable Clang when requested. Warnings alone do not fail a run. Check the module and file counts before relying on a successful result.
 
 ### Optional type checking
 
@@ -147,7 +198,7 @@ Replace the example path with the actual game checkout. Pin the tool to a review
 
 ### Building a Windows executable
 
-This ZIP contains source code. The optional GitHub Actions workflow runs tests on Linux, macOS and Windows and builds a Windows artifact after the Windows tests pass. For a local Windows build, run these commands from the extracted folder with Python 3.12 and Tkinter installed.
+This ZIP contains source code. The GitHub Actions workflow runs tests on Linux and Windows. macOS verification is deferred. It also checks the offline browser interface and builds a Windows artifact after the Windows tests pass. For a local Windows build, run these commands from the extracted folder with Python 3.12 and Tkinter installed.
 
     py -3.12 -m venv .venv
     .venv\Scripts\python.exe -m pip install pyinstaller
@@ -165,8 +216,8 @@ The result is dist/UnrealCheck.exe. The basic packaged scan bundles Python. Expe
 
 ## Known limitations
 
-- The parser uses patterns. Interfaces, macros, conditional compilation, nested declarations and metadata may be misread. The tool cannot validate runtime behavior or linking.
-- Descriptor files select a directory. The scanner does not evaluate Build.cs, target settings or enabled plugins.
+- The default parser uses patterns. Interfaces, macros, conditional compilation, nested declarations and metadata may be misread. The tool cannot validate runtime behavior or linking.
+- Descriptor files select a directory. The scanner reads literal dependencies and descriptors without executing Build.cs or resolving target-specific settings.
 - Quoted includes use local paths, module preference and then unique suffix or filename matches. Missing quoted headers can fall back to the mock API. This cannot reproduce all Unreal include rules.
 - Log grouping normalizes addresses and long standalone numbers. Check the original log for precise details.
 
@@ -174,6 +225,11 @@ The result is dist/UnrealCheck.exe. The basic packaged scan bundles Python. Expe
 
 ```sh
 python3 tests/test_all.py
+python3 -m unittest discover -s tests -p 'test_extended*.py'
+# Requires a display on Linux
+xvfb-run -a python3 tests/gui_smoke.py
+# Requires Playwright and its matching Chromium shell
+python3 tests/browser_smoke.py
 ```
 
 The suite covers clean and broken examples, duplicate source names, inheritance, validation, compiler failures, descriptor paths, exports and log grouping. Clang tests run only when `clang++` is available. The included fixtures are scanner inputs, not complete games.

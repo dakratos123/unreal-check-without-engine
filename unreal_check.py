@@ -7,6 +7,9 @@
 Exit code 1 when there is an error. Exit code 2 for incomplete checks. Warnings do not change the exit code.
 """
 import html, json, os
+from analysis_rules import analyze
+import ast_checks
+import ue_review as workflow
 from collections import defaultdict
 import argparse, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -203,7 +206,7 @@ class Project:
                          if kind == 'UCLASS' else 'static UScriptStruct* StaticStruct();')
                 self.generated.setdefault(file, []).append((base+body.start(), base+body.end(), shape))
 
-    def types(self, clang):
+    def types(self, clang, ast=False):
         """Every .cpp through clang++ against ue_mock.h."""
         with tempfile.TemporaryDirectory() as work:
             work = Path(work)
@@ -259,6 +262,9 @@ class Project:
                                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
                 except subprocess.TimeoutExpired as exc:
                     raise RuntimeError(f'Clang timed out checking {file}') from exc
+                if ast and not result.returncode and 'Tick' in self.files[file]:
+                    for line,tip in ast_checks.run(flags,target,file,self.files[file]):
+                        self.problems.append(('warning',f'{file.relative_to(self.root)}:{line}','[AST] '+tip))
                 failed = False
                 for line in result.stderr.splitlines():
                     m = re.match(r'(.+?):(\d+):\d+: (?:fatal )?(error|warning): (.*)', line)
@@ -276,28 +282,32 @@ class Project:
                     raise RuntimeError(f'Clang failed on {file} ({result.returncode}): {result.stderr[:600]}')
 
 
-def scan(path, types=False):
+def scan(path, types=False, version="auto", ast=False):
+    types = types or ast
     project = Project(path)
     if not project.modules:
         raise ValueError('No *.Build.cs found. Select a C++ project or plugin containing module sources.')
     if not project.files:
         raise ValueError('Modules found but no source files to check.')
     project.rules()
+    version = analyze(project, version, sys.modules[__name__])
     if types:
         clang = shutil.which('clang++')
         if not clang:
             raise RuntimeError('Type check unavailable. Install clang++ on PATH or run without --types.')
         if not any(f.suffix == '.cpp' for f in project.files):
             raise ValueError('Type check requires at least one .cpp file.')
-        project.types(clang)
+        project.types(clang, ast)
     errors = sum(level == 'error' for level, _, _ in project.problems)
-    return dict(modules=len(project.modules), files=len(project.files), types=types,
+    return dict(ast=ast, version=version, modules=len(project.modules), files=len(project.files), types=types,
                 errors=errors, warnings=len(project.problems)-errors,
                 findings=[dict(level=l, location=w, message=m) for l,w,m in project.problems])
 
 
 def render(report, fmt='text', hide=False):
     rows = [r for r in report['findings'] if not hide or r['level']=='error']
+    if fmt == 'sarif':
+        return workflow.sarif(rows)
     if fmt == 'json':
         return json.dumps(dict(report, findings=rows), indent=2, ensure_ascii=False)
     summary = '{modules} modules, {files} files, {errors} errors, {warnings} warnings.'.format(**report)
@@ -314,17 +324,59 @@ def render(report, fmt='text', hide=False):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('project', help='directory, .uproject or .uplugin')
+    p.add_argument('--ast', action='store_true', help='inspect Clang Tick ASTs (implies --types)')
+    p.add_argument('--ue', default='auto', help='auto or 5.x')
     p.add_argument('--types', action='store_true', help='also check the types, requires clang++')
     p.add_argument('--no-warnings', action='store_true')
-    p.add_argument('--format', choices=['text','json','html'], default='text')
+    p.add_argument('--format', choices=['text','json','html','sarif','ai'], default='text')
+    p.add_argument('--changed', metavar='REF', help='report changed and untracked paths relative to REF')
+    p.add_argument('--baseline', type=Path, help='only findings absent from this JSON report')
+    p.add_argument('--output', type=Path)
+    p.add_argument('--sarif-prefix',default='',help='repository-relative directory with trailing slash')
+    edits = p.add_mutually_exclusive_group()
+    edits.add_argument('--preview',action='store_true')
+    edits.add_argument('--fix',action='store_true',help='apply eligible generated header edits with backups')
+    edits.add_argument('--undo',action='store_true',help='restore last generated header edit batch')
     a = p.parse_args()
     try:
-        report = scan(a.project, a.types)
+        root = workflow.root_of(a.project)
+        if a.undo:
+            workflow.undo(root)
+            print('Restored last batch.')
+            return 0
+        def collect():
+            report = scan(a.project, a.types, a.ue, a.ast)
+            if a.changed:
+                paths=workflow.changed(root,a.changed)
+                report=workflow.subset(report,[r for r in report['findings'] if workflow.location(r)[0] in paths])
+            if a.baseline:
+                previous=json.loads(a.baseline.read_text(encoding='utf-8-sig'))
+                report=workflow.subset(report,workflow.compare(report,previous)[0])
+            return report
+        report=collect()
+        if a.preview or a.fix:
+            plans=[plan for row in report['findings'] if (plan:=workflow.propose(root,row))]
+            if a.preview:
+                print(workflow.preview(plans) or 'No eligible edits.')
+                return int(bool(report['errors']))
+            if plans:
+                print('Backup:',workflow.apply(root,plans),file=sys.stderr)
+                report=collect()
         if a.format != 'text' and hasattr(sys.stdout, 'reconfigure'):
             sys.stdout.reconfigure(encoding='utf-8')
-        print(render(report, a.format, a.no_warnings))
+        rows=[r for r in report['findings'] if not a.no_warnings or r['level']=='error']
+        if a.format=='ai':
+            output=workflow.prompt(root,report,rows)
+        elif a.format=='sarif':
+            output=workflow.sarif(rows,a.sarif_prefix)
+        else:
+            output=render(report,a.format,a.no_warnings)
+        if a.output:
+            a.output.write_text(output+'\n',encoding='utf-8')
+        else:
+            print(output)
         return int(bool(report['errors']))
-    except (OSError, RuntimeError, ValueError) as exc:
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         print(f'Check incomplete: {exc}', file=sys.stderr)
         return 2
 

@@ -1,105 +1,381 @@
-"""Optional Tk interface. Run with python desktop.py [project]."""
+"""Desktop review station. Run python desktop.py [game directory]."""
 from pathlib import Path
+import json
+import os
 from queue import Queue, Empty
-from threading import Thread
+import shutil
+import subprocess
 import sys
+from threading import Thread
+import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
-from unreal_check import scan, render
+
+import unreal_check as uc
+import ue_review as w
 
 
-def worker(queue, path, types):
-    try:
-        queue.put(scan(path, types))
-    except Exception as exc:
-        queue.put(exc)
+def snapshot(root):
+    return {f:f.stat().st_mtime_ns for f in uc.walk(root)
+            if f.suffix in uc.SOURCES+('.cs','.uproject','.uplugin') and f.is_file()}
+
+
+def history(root,settings,report):
+    folder=w.state_dir(root)
+    folder.mkdir(parents=True,exist_ok=True)
+    file=folder/'history.json'
+    old=json.loads(file.read_text(encoding='utf8')) if file.exists() else []
+    recent=[x for x in old if x['settings']==settings]
+    saved=[dict(time=time.strftime('%Y-%m-%d %H:%M:%S'),settings=settings,report=report)]+old[:9]
+    file.write_text(json.dumps(saved),encoding='utf8')
+    return saved,recent[0]['report'] if recent else None
+
+
+def editor(name,file,line):
+    exe,args={'VS Code':('code',['--goto',f'{file}:{line}']),
+              'Rider':('rider',['--line',str(line),str(file)]),
+              'Visual Studio':('devenv',['/Edit',str(file),'/Command',f'Edit.Goto {line}'])}[name]
+    binary=shutil.which(exe)
+    if not binary:
+        raise ValueError(f'{exe} missing from PATH')
+    if binary.lower().endswith(('.cmd','.bat')):
+        if any(c in str(file) for c in '%!&|<>^"'):
+            raise ValueError('Unsafe path for batch launcher')
+    subprocess.Popen([binary,*args])
+
+
+class Window:
+    def __init__(self,win):
+        self.win=win
+        win.title('Unreal Check   /   UE5 C++')
+        win.geometry('1120x735')
+        win.minsize(890,570)
+        self.queue=Queue()
+        self.report=None
+        self.busy=False
+        self.entries=[]
+        self.labels=[]
+        self.cs=tk.BooleanVar()
+        self.watch=tk.BooleanVar()
+        self.git=tk.BooleanVar()
+        self.path=tk.StringVar(value=sys.argv[1] if len(sys.argv)>1 else '')
+        self.version=tk.StringVar(value='auto')
+        self.mode=tk.StringVar(value='C++')
+        self.ide=tk.StringVar(value='VS Code')
+        self.filter=tk.StringVar(value='All')
+        self.status=tk.StringVar(value='UE5   /   C++')
+        self.track=None
+        self.data={}
+        self.fresh=[]
+        self.saved=[]
+        self.last=0
+        self.watching=False
+        style=ttk.Style(win)
+        style.theme_use('clam')
+        bg='#101923'
+        ink='#e1ecf5'
+        field='#1a2a3a'
+        green='#85e6cd'
+        win.configure(bg=bg)
+        style.configure('.',background=bg,foreground=ink,fieldbackground=field,bordercolor='#344558',padding=4)
+        style.configure('TButton',background=field,padding=(9,7))
+        style.configure('Run.TButton',background=green,foreground=bg)
+        style.configure('Treeview',background=field,rowheight=26)
+        style.map('Treeview',background=[('selected','#345674')])
+        style.map('TButton',background=[('active','#416281')],foreground=[('active','white')])
+        style.map('TCombobox',fieldbackground=[('readonly',field)],foreground=[('readonly',ink)])
+        style.map('TCheckbutton',background=[('active',field)])
+        top=ttk.Frame(win,padding=14)
+        top.pack(fill='both',expand=True)
+
+        def bar():
+            frame=ttk.Frame(top)
+            frame.pack(fill='x')
+            return frame
+
+        def add(widget,en,cz):
+            self.labels.append((widget,en,cz))
+            widget.pack(side='left',padx=2)
+            return widget
+
+        def btn(en,cz,fn,primary=False):
+            return add(ttk.Button(row,command=lambda:self.safe(fn),style='Run.TButton' if primary else 'TButton'),en,cz)
+
+        def combo(var,values,width,editable=False):
+            box=ttk.Combobox(row,textvariable=var,values=values,width=width,state='normal' if editable else 'readonly')
+            box.pack(side='left',padx=4)
+            return box
+
+        row=bar()
+        ttk.Label(row,text='UNREAL  /  CHECK',font=('TkDefaultFont',16,'bold'),foreground=green).pack(side='left')
+        ttk.Checkbutton(row,text='Čeština',variable=self.cs,command=self.translate).pack(side='right')
+        ttk.Label(row,textvariable=self.status,foreground=green).pack(side='right',padx=10)
+        row=bar()
+        entry=ttk.Entry(row,textvariable=self.path)
+        entry.pack(side='left',fill='x',expand=True)
+        entry.bind('<Return>',lambda e:self.safe(self.start))
+        btn('Project','Projekt',lambda:self.choose(False))
+        btn('Folder','Složka',lambda:self.choose(True))
+        self.run=btn('Scan','Spustit',self.start,True)
+        row=bar()
+        ttk.Label(row,text='UE').pack(side='left')
+        combo(self.version,['auto']+['5.'+str(i) for i in range(8)],6,True)
+        combo(self.mode,['C++','Clang','Clang + AST'],12)
+        add(ttk.Checkbutton(row,variable=self.git),'Git changes','Změny Git')
+        add(ttk.Checkbutton(row,variable=self.watch),'Scan on save','Po uložení')
+        add(ttk.Label(row),'Show','Zobrazit')
+        self.scope=combo(self.filter,['All','Errors','Warnings','New'],10)
+        self.scope.bind('<<ComboboxSelected>>',lambda e:self.populate())
+        btn('History','Historie',self.show_history)
+        btn('Export','Export',self.save)
+        panes=ttk.Panedwindow(top,orient='horizontal')
+        panes.pack(fill='both',expand=True,pady=8)
+        left=ttk.Frame(panes)
+        panes.add(left,weight=4)
+        self.tree=ttk.Treeview(left,show='tree',selectmode='browse')
+        self.tree.column('#0',width=360,minwidth=200)
+        scroll=ttk.Scrollbar(left,command=self.tree.yview)
+        scroll.pack(side='right',fill='y')
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.pack(fill='both',expand=True)
+        self.tree.tag_configure('error',foreground='#ff958d')
+        self.tree.tag_configure('warning',foreground='#ffd18b')
+        self.tree.bind('<<TreeviewSelect>>',lambda e:self.safe(self.detail))
+        self.tree.bind('<Double-1>',lambda e:self.safe(self.launch) if self.selected() else None)
+        self.text=ScrolledText(panes,bg='#0c131d',fg=ink,font='TkFixedFont',width=52,
+                               wrap='word',relief='flat',padx=12,pady=12,state='disabled')
+        self.text.tag_configure('line',background='#294967',foreground='white')
+        panes.add(self.text,weight=6)
+        row=bar()
+        combo(self.ide,['VS Code','Rider','Visual Studio'],13)
+        btn('Open','Otevřít',self.launch)
+        btn('Copy for AI','Kopírovat pro AI',self.copy)
+        btn('Fix','Opravit',lambda:self.fix(False))
+        btn('Fix All Safe Issues','Opravit bezpečné',lambda:self.fix(True))
+        btn('Undo','Vrátit',self.undo)
+        add(ttk.Label(bar(),foreground='#9fb4ca'),'Use Clang only on trusted projects. Copy for AI stays on your clipboard.',
+            'Clang používej jen u důvěryhodných projektů. Text pro AI zůstane ve schránce.')
+        self.translate()
+        win.after(150,self.poll)
+
+    def tr(self,en,cz):
+        return cz if self.cs.get() else en
+
+    def translate(self):
+        for widget,en,cz in self.labels:
+            widget.configure(text=self.tr(en,cz))
+        i=max(0,self.scope.current())
+        self.scope.configure(values=self.tr(['All','Errors','Warnings','New'],['Vše','Chyby','Varování','Nové']))
+        self.scope.current(i)
+        if self.report:
+            self.summary()
+            self.detail()
+        else:
+            self.show(self.tr('Select a folder or .uproject, then Scan.','Vyber složku nebo .uproject a klikni na Spustit.'))
+
+    def safe(self,fn):
+        try:
+            fn()
+        except Exception as exc:
+            messagebox.showerror('Unreal Check',str(exc),parent=self.win)
+
+    def choose(self,folder):
+        selected=filedialog.askdirectory() if folder else filedialog.askopenfilename(filetypes=[('UE','*.uproject *.uplugin')])
+        if selected:
+            self.path.set(selected)
+
+    def settings(self):
+        return [self.path.get().strip().strip('"'),self.version.get(),self.mode.get(),self.git.get()]
+
+    def start(self):
+        if self.busy:
+            return
+        cfg=self.settings()
+        if not cfg[0]:
+            return self.choose(False)
+        self.busy=True
+        self.run.state(['disabled'])
+        self.status.set(self.tr('Checking…','Kontroluji…'))
+        self.track=None
+        self.report=None
+        self.populate()
+        self.show(cfg[0])
+        def work():
+            try:
+                root=w.root_of(cfg[0])
+                stamps=snapshot(root)
+                result=uc.scan(cfg[0],cfg[2]!='C++',cfg[1],cfg[2]=='Clang + AST')
+                if cfg[3]:
+                    paths=w.changed(root,'HEAD')
+                    result=w.subset(result,[r for r in result['findings'] if w.location(r)[0] in paths])
+                saved,previous=history(root,cfg[1:],result)
+                self.queue.put(('result',(cfg,root,stamps,result,saved,previous)))
+            except Exception as exc:
+                self.queue.put(('error',exc))
+        Thread(target=work,daemon=True).start()
+
+    def poll(self):
+        try:
+            kind,value=self.queue.get_nowait()
+            if kind=='watch':
+                self.watching=False
+                if value is self.track and self.watch.get() and self.settings()==self.cfg:
+                    self.start()
+            else:
+                self.busy=False
+                self.run.state(['!disabled'])
+                if kind=='error':
+                    self.status.set(self.tr('Incomplete','Nedokončeno'))
+                    self.show(str(value))
+                else:
+                    self.cfg,self.root,self.track,self.report,self.saved,previous=value
+                    self.fresh,self.resolved=w.compare(self.report,previous) if previous else ([],0)
+                    self.summary()
+                    self.populate()
+        except Empty:
+            pass
+        finally:
+            self.win.after(150,self.poll)
+        if (self.watch.get() and not self.watching and self.track is not None and
+                self.settings()==self.cfg and time.monotonic()-self.last>2):
+            self.last=time.monotonic()
+            self.watching=True
+            def watch(root,old):
+                try:
+                    different=snapshot(root)!=old
+                except OSError:
+                    different=True
+                self.queue.put(('watch',old if different else None))
+            Thread(target=watch,args=(self.root,self.track),daemon=True).start()
+
+    def summary(self):
+        r=self.report
+        template=self.tr('UE {version}   /   {files} files   /   {errors} errors   /   {warnings} warnings',
+                         'UE {version}   /   {files} souborů   /   {errors} chyb   /   {warnings} varování')
+        self.status.set(template.format(**r)+f'    +{len(self.fresh)}  −{self.resolved}')
+
+    def show(self,text,line=None):
+        self.text.configure(state='normal')
+        self.text.delete('1.0','end')
+        self.text.insert('end',text)
+        if line:
+            self.text.tag_add('line',f'{line}.0',f'{line}.end')
+        self.text.configure(state='disabled')
+
+    def populate(self):
+        self.tree.delete(*self.tree.get_children())
+        self.data={}
+        if not self.report:
+            return
+        folders={}
+        self.rows=[]
+        scope=self.scope.current()
+        for row in self.fresh if scope==3 else self.report['findings']:
+            if scope in (1,2) and row['level']!=('error' if scope==1 else 'warning'):
+                continue
+            self.rows.append(row)
+            path,n=w.location(row)
+            parent=''
+            for part in path.split('/'):
+                if (parent,part) not in folders:
+                    folders[parent,part]=self.tree.insert(parent,'end',text=part,open=True)
+                parent=folders[parent,part]
+            item=self.tree.insert(parent,'end',text=f"{n}   {row['message']}",tags=(row['level'],))
+            self.data[item]=row
+        if self.data:
+            self.tree.selection_set(next(iter(self.data)))
+        else:
+            self.show(self.tr('No findings in this view.','V tomto výběru nejsou žádné nálezy.'))
+
+    def selected(self):
+        return self.data.get(next(iter(self.tree.selection()),None))
+
+    def detail(self):
+        row=self.selected()
+        if not row:
+            return
+        name,n=w.location(row)
+        lines=w.source(self.root,name).read_text(encoding='utf-8-sig',errors='replace').splitlines()
+        start=max(0,n-7)
+        text=row['location']+'\n\n'+row['message']+'\n\n'
+        number=text.count('\n')+n-start
+        text+='\n'.join(f'{i+1:5}   {lines[i][:500]}' for i in range(start,min(n+6,len(lines))))
+        if w.propose(self.root,row):
+            text+=self.tr('\n\nFix available. Check the diff before applying.','\n\nOprava je dostupná. Před potvrzením zkontroluj rozdíly.')
+        self.show(text,number)
+
+    def ready(self):
+        if not self.report or self.settings()!=self.cfg:
+            raise ValueError(self.tr('Run Scan first.','Nejdřív spusť kontrolu.'))
+
+    def launch(self):
+        self.ready()
+        if self.selected():
+            name,line=w.location(self.selected())
+            editor(self.ide.get(),w.source(self.root,name),line)
+
+    def copy(self):
+        self.ready()
+        self.win.clipboard_clear()
+        self.win.clipboard_append(w.prompt(self.root,self.report,self.rows))
+        self.status.set(self.tr('Visible findings copied','Zobrazené nálezy zkopírovány'))
+
+    def fix(self,all_visible):
+        self.ready()
+        plans=[p for r in (self.rows if all_visible else [self.selected()]) if r and (p:=w.propose(self.root,r))]
+        if not plans:
+            raise ValueError(self.tr('No eligible edits.','Žádná bezpečná oprava.'))
+        dialog=tk.Toplevel(self.win)
+        dialog.title(self.tr('Review changes','Kontrola změn'))
+        diff=ScrolledText(dialog,width=88,height=24)
+        diff.pack(fill='both',expand=True)
+        diff.insert('end',w.preview(plans))
+        diff.configure(state='disabled')
+        def confirm():
+            self.ready()
+            w.apply(self.root,plans)
+            dialog.destroy()
+            self.start()
+        ttk.Button(dialog,text=self.tr('Back up and apply','Zálohovat a opravit'),command=lambda:self.safe(confirm)).pack()
+        dialog.grab_set()
+
+    def undo(self):
+        self.ready()
+        if messagebox.askyesno('Unreal Check',self.tr('Restore the last batch?','Vrátit poslední sadu oprav?')):
+            w.undo(self.root)
+            self.start()
+
+    def show_history(self):
+        self.ready()
+        lines=[]
+        for entry in self.saved:
+            r=entry['report']
+            new,gone=w.compare(self.report,r)
+            lines.append(f"{entry['time']}  UE {r['version']}  {entry['settings'][1]}  +{len(new)} −{gone}")
+        self.show(self.tr('Current vs saved scans','Aktuální oproti uloženým kontrolám')+'\n\n'+'\n'.join(lines))
+
+    def save(self):
+        self.ready()
+        file=filedialog.asksaveasfilename(defaultextension='.html',filetypes=[(s.upper(),'*.'+s) for s in ('html','json','txt','sarif')])
+        if file:
+            Path(file).write_text(uc.render(self.report,Path(file).suffix[1:].lower()),encoding='utf8')
 
 
 def main():
-    window = tk.Tk()
-    window.title('Unreal Check  |  UE5 C++')
-    window.geometry('940x560')
-    window.minsize(630, 400)
-    frame = ttk.Frame(window, padding=18)
-    frame.pack(fill='both', expand=True)
-    frame.columnconfigure(0, weight=1)
-    frame.rowconfigure(3, weight=1)
-    path = tk.StringVar(value=sys.argv[1] if len(sys.argv)>1 else '')
-    types = tk.BooleanVar()
-    status = tk.StringVar(value='Choose a C++ project or plugin, then select Scan.')
-    queue = Queue()
-    report = None
-
-    def choose(folder=False):
-        selected = filedialog.askdirectory() if folder else filedialog.askopenfilename(
-            filetypes=[('Unreal project or plugin', '*.uproject *.uplugin')])
-        if selected:
-            path.set(selected)
-
-    def save():
-        filename = filedialog.asksaveasfilename(defaultextension='.html',
-            filetypes=[('HTML','*.html'),('JSON','*.json'),('Text','*.txt')])
-        if filename:
-            fmt = {'.html':'html','.json':'json'}.get(Path(filename).suffix.lower(), 'text')
-            try:
-                Path(filename).write_text(render(report,fmt),encoding='utf-8')
-            except OSError as exc:
-                messagebox.showerror('Cannot save report', str(exc))
-
-    def show(text):
-        output.configure(state='normal')
-        output.delete('1.0','end')
-        output.insert('end',text)
-        output.configure(state='disabled')
-
-    def poll():
-        nonlocal report
-        try:
-            result = queue.get_nowait()
-        except Empty:
-            window.after(100,poll)
-            return
-        for widget in controls:
-            widget.configure(state='normal')
-        if isinstance(result,Exception):
-            status.set('Check incomplete')
-            show(str(result))
-        else:
-            report = result
-            status.set('{errors} errors    {warnings} warnings    {files} files'.format(**result))
-            show(render(result))
-            export.configure(state='normal')
-
-    def start():
-        selected = path.get().strip().strip('"')
-        if not selected:
-            choose()
-            return
-        for widget in controls+[export]:
-            widget.configure(state='disabled')
-        status.set('Scanning…')
-        show(selected)
-        Thread(target=worker, args=(queue,selected,types.get()),daemon=True).start()
-        window.after(100,poll)
-
-    ttk.Label(frame,text='Unreal Check',font=('TkDefaultFont',18,'bold')).grid(row=0,column=0,sticky='w',pady=(0,12))
-    entry = ttk.Entry(frame,textvariable=path)
-    entry.grid(row=1,column=0,sticky='ew')
-    file = ttk.Button(frame,text='Project file',command=choose)
-    folder = ttk.Button(frame,text='Folder',command=lambda:choose(True))
-    check = ttk.Checkbutton(frame,text='Experimental type check with clang++ (trusted projects only)',variable=types)
-    run = ttk.Button(frame,text='Scan',command=start)
-    export = ttk.Button(frame,text='Save report',command=save,state='disabled')
-    controls = [entry,file,folder,check,run]
-    for button,row,col in ((file,1,1),(folder,1,2),(run,2,1),(export,2,2)):
-        button.grid(row=row,column=col,sticky='ew',padx=(6,0),pady=6)
-    check.grid(row=2,column=0,sticky='w')
-    output = ScrolledText(frame,wrap='word',font='TkFixedFont',state='disabled',padx=10,pady=10)
-    output.grid(row=3,column=0,columnspan=3,sticky='nsew',pady=8)
-    ttk.Label(frame,textvariable=status).grid(row=4,column=0,columnspan=3,sticky='w')
-    window.mainloop()
+    win=tk.Tk()
+    if sys.argv[1:2]==['--self-test']:
+        win.withdraw()
+        Window(win)
+        win.update_idletasks()
+        r=uc.scan(sys.argv[2])
+        win.destroy()
+        if r['findings'] or not (uc.HERE/'ue_mock.h').is_file():
+            raise SystemExit(1)
+        return
+    Window(win)
+    win.mainloop()
 
 
-if __name__ == '__main__':
+if __name__=='__main__':
     main()
