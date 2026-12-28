@@ -1,10 +1,26 @@
+![Unreal Check — UE5 C++ preflight checks](docs/media/banner.jpg)
+
+[![Tests](https://github.com/dakratos123/unreal-check-without-engine/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/dakratos123/unreal-check-without-engine/actions/workflows/tests.yml) · [MIT license](LICENSE) · [Release notes](https://github.com/dakratos123/unreal-check-without-engine/releases/latest)
+
 # Unreal Check
 
-Unreal Check is a free, open-source desktop application for Unreal Engine 5 developers. Review C++ changes, check Blueprint selections, compare frame captures and investigate multiplayer or packaging problems. Basic checks run locally without installing Unreal Engine.
+**Catch UE5 C++ mistakes before a full build.** Find misplaced `.generated.h` includes, invalid RPC declarations and missing replication registrations. Run the basic checks locally, even on a machine without Unreal Engine.
 
-**Windows** — [Download the portable app](https://github.com/dakratos123/unreal-check-without-engine/releases/latest/download/UnrealCheck-Windows-x64.zip), extract the ZIP and open **UnrealCheck.exe**. Select **Game tools** to try the included examples.
+**[Download for Windows x64](https://github.com/dakratos123/unreal-check-without-engine/releases/latest/download/UnrealCheck-Windows-x64.zip)** · **[Try the offline browser edition](https://github.com/dakratos123/unreal-check-without-engine/releases/latest/download/UnrealCheck-Browser.zip)** · [All editions](#downloads)
 
-**Česky** — Rozbal ZIP, spusť **UnrealCheck.exe**, zapni **Čeština** a otevři **Vývoj hry**. [Český návod a ukázky](GAME_TOOLS.md) · [Plná kontrola a propojení s AI](ASSISTANT.md)
+- **Windows** — Extract the ZIP and open **UnrealCheck.exe**. Choose **Game tools** for examples. The portable app is unsigned.
+- **Browser** — Extract the ZIP, open **index.html** and click **Try example**. See four findings without sharing any code. [View screenshot](docs/media/browser.jpg). For cross-file replication checks, use the desktop app or CLI.
+- **Česky** — Rozbal ZIP, spusť **UnrealCheck.exe**, zapni **Čeština** a otevři **Vývoj hry**. [Český návod a ukázky](GAME_TOOLS.md) · [Plná kontrola a propojení s AI](ASSISTANT.md)
+
+## Why does this header fail?
+
+In a reflected header, `Door.generated.h` must be the last include. The CLI flags the exact line. Review the diff with `--preview` before using `--fix` to write the change and rescan.
+
+![CLI walkthrough showing a misplaced Door.generated.h, the proposed diff and a clean rescan](docs/media/demo.gif)
+
+[Watch the 15-second walkthrough](https://github.com/dakratos123/unreal-check-without-engine/raw/refs/heads/main/docs/media/demo.mp4) · [Reproduce it](CONTRIBUTING.md#reproduce-the-include-order-demo) · [Report a missed check or false positive](https://github.com/dakratos123/unreal-check-without-engine/issues/new?template=check.yml)
+
+Static analysis can miss issues. Confirm results with UnrealHeaderTool and a real build. If the checker helps, **star this repository** to find it again.
 
 ## Downloads
 
