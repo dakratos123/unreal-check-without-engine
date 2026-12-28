@@ -107,3 +107,40 @@ jobs:
           if errorlevel 1 (type setup-output.txt & exit /b 1)
           findstr /C:"unreal-check" setup-output.txt
           findstr /C:"Game Test" setup-output.txt
+
+  release:
+    name: Publish v0.1.0
+    needs: [test, browser, vscode, mcp]
+    if: github.event_name == 'push' && github.repository == 'dakratos123/unreal-check-without-engine' && github.ref == 'refs/heads/main' && github.event.before == '5a797568a71f18d027bd8ef689d09b84de3c2f60'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Package tested binaries, offline browser and source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir windows public
+          gh run download "$GITHUB_RUN_ID" -n UnrealCheck-Windows -D windows
+          gh run download "$GITHUB_RUN_ID" -n UnrealCheck-VSCode -D public
+          test -s windows/UnrealCheck.exe
+          test -s public/UnrealCheck.vsix
+          cp LICENSE README.md ASSISTANT.md PROJECT_TOOLS.md windows/
+          zip -qj public/UnrealCheck-Windows-x64.zip windows/*
+          zip -qj public/UnrealCheck-Browser.zip index.html LICENSE
+          git archive --prefix=UnrealCheck-Source/ --format=zip -o public/UnrealCheck-Source.zip HEAD
+          cd public
+          for archive in *.zip *.vsix; do unzip -tq "$archive"; done
+          sha256sum *.zip *.vsix > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+      - name: Publish the tested main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v0.1.0 public/* --target "$GITHUB_SHA" --title "Unreal Check v0.1.0" --notes-file RELEASE.md
