@@ -6,6 +6,10 @@ Check Unreal Engine 5 C++ projects for common reflection, replication and RPC mi
 
 Use this for quick feedback during development, code review or continuous integration. It reads your source files and prints findings to the terminal. A clean report still needs confirmation with UnrealHeaderTool and a real build.
 
+## Full project check and AI
+
+Choose **Full check** in the desktop app or run `python3 assistant_tools.py full tests/Fine`. The [Czech quick start and English reference](ASSISTANT.md) cover local MCP setup, the engine API index, prioritized error explanations, handoff generation, source snapshots and automatic rescans. MCP is an optional dependency. Use a separate checker folder outside the game.
+
 ## Project tools
 
 [Open the guide](PROJECT_TOOLS.md) for the interactive dependency and impact map, Markdown documentation, AI context packs, replacement review, asset inventory, trusted engine builds, VS Code extension and custom rule packs.
