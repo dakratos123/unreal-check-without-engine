@@ -1,16 +1,48 @@
-"""Exercise a real window on Linux CI."""
+"""Run under xvfb-run on Linux CI."""
 from pathlib import Path
+import shutil
 import sys
+import tempfile
+import time
 import tkinter as tk
 from unittest.mock import patch
-root = Path(__file__).resolve().parents[1]
+root=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root))
 import desktop
 
-def check(window):
-    window.update()
-    assert window.winfo_width() >= 600
-    window.destroy()
-
-with patch.object(tk.Tk,'mainloop',check):
-    desktop.main()
+with tempfile.TemporaryDirectory() as temp, patch.object(Path,'home',return_value=Path(temp)):
+    game=Path(temp)/'game'
+    shutil.copytree(root/'tests/Broken',game)
+    win=tk.Tk()
+    errors=[]
+    win.report_callback_exception=lambda t,v,tb:errors.append(str(v))
+    app=desktop.Window(win)
+    def until(fn):
+        end=time.monotonic()+12
+        while not fn():
+            win.update()
+            assert not errors,errors
+            assert time.monotonic()<end,app.text.get('1.0','end')
+            time.sleep(.025)
+        win.update()
+    app.path.set(str(game))
+    app.start()
+    until(lambda:not app.busy)
+    assert app.report['errors'] and app.selected()
+    app.cs.set(True)
+    app.translate()
+    assert 'chyb' in app.status.get()
+    app.copy()
+    assert 'Lamp.h' in win.clipboard_get()
+    app.fix(False)
+    win.update()
+    dialog=next(x for x in win.winfo_children() if isinstance(x,tk.Toplevel))
+    dialog.winfo_children()[-1].invoke()
+    until(lambda:not app.busy)
+    assert app.resolved==1
+    app.watch.set(True)
+    shutil.copytree(root/'tests/Fine',game,dirs_exist_ok=True)
+    until(lambda:app.report and app.report['files']==4)
+    app.show_history()
+    assert len(app.saved)>=3 and not errors
+    win.destroy()
