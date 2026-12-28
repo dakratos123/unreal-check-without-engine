@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
 import desktop_tools
+import desktop_suite
 import portable_updates
 try:
     from tkinterdnd2 import TkinterDnD, DND_FILES
@@ -139,6 +140,7 @@ class Window:
         btn('Project','Projekt',lambda:self.choose(False))
         btn('Folder','Složka',lambda:self.choose(True))
         self.run=btn('Scan','Spustit',self.start,True)
+        btn('Full check','Plná kontrola',lambda:desktop_suite.panel(self,True))
         row=bar()
         ttk.Label(row,text='UE').pack(side='left')
         combo(self.version,['auto']+['5.'+str(i) for i in range(8)],6,True)
