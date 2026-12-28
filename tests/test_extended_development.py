@@ -110,3 +110,37 @@ End Object
         self.assertIn('hunt.lock',lab.compare_logs({'a':a,'b':b})['mismatches'])
         b.write_text('')
         self.assertEqual(lab.compare_logs({'a':b,'b':b})['status'],'no comparable markers')
+
+    def test_examples(self):
+        import game_lab as lab
+        p=ROOT/'examples'
+        self.assertIn('hunt.01.exitLocked',lab.compare_logs({'a':p/'server.log','b':p/'client.log'})['mismatches'])
+        self.assertEqual(dev.profile(p/'after.csv',p/'before.csv')['changeVsBaseline']['hitchesOver50ms'],-1)
+        self.assertEqual(dev.blueprint((p/'blueprint.txt').read_text())['nodes'],2)
+        with self.assertRaises(ValueError):
+            lab.github_status('../bad')
+
+    def test_editor_plugin_layout(self):
+        p=ROOT/'UnrealCheck'
+        meta=json.loads((p/'UnrealCheck.uplugin').read_text())
+        self.assertEqual(meta['Modules'][0]['Type'],'Editor')
+        self.assertFalse(meta['EnabledByDefault'])
+        self.assertEqual(dev.uc.scan(p)['errors'],0)
+
+    def test_session_cleanup(self):
+        import game_lab as lab
+        from unittest.mock import patch,MagicMock
+        project=self.game/'Game.uproject'
+        project.write_text('{}')
+        jobs=[]
+        def launch(args,**kw):
+            job=MagicMock()
+            job.poll.return_value=None
+            jobs.append(job)
+            Path(args[-1].split('=',1)[1]).write_text('UE_CHECK pickup.01.owner=player1\n')
+            return job
+        with patch.object(Path,'home',return_value=self.root),patch.object(lab.time,'sleep'),patch.object(lab.subprocess,'Popen',side_effect=launch):
+            report=lab.run_session(project,{'server':['UE'],'client1':['UE']},10,True)
+            self.assertEqual(report['status'],'matched markers')
+            self.assertEqual(len(jobs),3)
+            self.assertTrue(all(j.terminate.called for j in jobs))

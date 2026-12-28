@@ -229,3 +229,19 @@ def automation(cmd,game):
         if tests:
             result['status']='passed' if not proc.returncode and all(t.get('state') in ('Success','SuccessWithWarnings') for t in tests) else 'review failures or skipped tests'
     return result
+
+
+def github_status(repo):
+    """Only for a public repository explicitly entered by the operator."""
+    import urllib.request
+    if not re.fullmatch(r'[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*',repo):
+        raise ValueError('Enter owner/repository')
+    url='https://api.github.com/repos/'+repo
+    def fetch(suffix):
+        with urllib.request.urlopen(url+suffix,timeout=12) as response:
+            return json.loads(response.read(4*1024*1024))
+    info=fetch('')
+    runs=fetch('/actions/runs?per_page=5')
+    return {'project':info['html_url'],'defaultBranch':info['default_branch'],'openIssuesAndPRs':info['open_issues_count'],
+            'recentRuns':[{k:item[k] for k in ('name','head_branch','status','conclusion','html_url')}
+                          for item in runs['workflow_runs']]}

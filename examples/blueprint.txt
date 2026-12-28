@@ -1,0 +1,7 @@
+Begin Object Class=/Script/BlueprintGraph.K2Node_Event Name="K2Node_Event_1"
+   EventReference=(MemberName="ReceiveTick")
+   CustomProperties Pin (Direction="EGPD_Output",PinType.PinCategory="exec",LinkedTo=(K2Node_CallFunction_3 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA,))
+End Object
+Begin Object Class=/Script/BlueprintGraph.K2Node_CallFunction Name="K2Node_CallFunction_3"
+   CustomProperties Pin (PinType.PinCategory="exec",LinkedTo=(K2Node_Event_1 BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB,))
+End Object

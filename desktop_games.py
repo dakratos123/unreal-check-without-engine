@@ -22,6 +22,9 @@ class GameWindow:
         w.geometry('1060x700')
         w.minsize(790,500)
         w.configure(bg='#101923')
+        if not hasattr(app,'game_windows'):
+            app.game_windows=[]
+        app.game_windows.append(self)
         self.jobs=Queue()
         self.buttons=[]
         self.rows={}
@@ -47,6 +50,7 @@ class GameWindow:
         self.tree.bind('<<TreeviewSelect>>',self.select)
         actions=[
             (tr('Project overview','Přehled projektu'),self.overview),
+            ('GitHub',self.github),
             ('AI Code Guardian',self.guardian),
             (tr('Blueprint clipboard','Blueprint ze schránky'),self.blueprint),
             (tr('Frame profiler','Výkon ze záznamu'),self.profile),
@@ -70,6 +74,7 @@ class GameWindow:
 
     def close(self):
         if not self.busy:
+            self.app.game_windows.remove(self)
             self.win.destroy()
         else:
             self.status.set(self.tr('Wait for the current operation to finish','Počkej na dokončení operace'))
@@ -185,6 +190,12 @@ class GameWindow:
             cmd=[lab.editor(engine),str(game)]
             if self.confirm(cmd):
                 subprocess.Popen(cmd,cwd=game.parent)
+
+    def github(self):
+        repo=simpledialog.askstring('GitHub',self.tr('Public owner/repository to query on GitHub',
+            'Veřejný repozitář pro dotaz na GitHub ve tvaru autor/projekt'),parent=self.win)
+        if repo:
+            self.run(lambda:lab.github_status(repo.strip()))
 
     def guardian(self):
         current=self.game().parent
