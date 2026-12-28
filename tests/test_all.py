@@ -29,4 +29,87 @@ with tempfile.TemporaryDirectory() as work:
     log.write_text('\n'.join(lines), encoding='utf-16')
     code, out = run('log_summary.py', log)
     assert '31 errors (2 different)' in out and 'error C2039' in out and '(30x)' in out and len(out.splitlines()) < 15, out
-print('All tests passed.')
+
+import json
+from unittest.mock import patch
+sys.path.insert(0, str(root))
+import unreal_check as uc
+
+with tempfile.TemporaryDirectory(prefix='Game test ') as folder:
+    game = Path(folder)
+    desc = game/'Game.uproject'
+    desc.write_text('{}')
+    a, b = [game/'Source'/n for n in ('Alpha','Beta')]
+    for module in (a,b):
+        module.mkdir(parents=True)
+        (module/(module.name+'.Build.cs')).touch()
+    assert run('unreal_check.py',desc)[0] == 2
+    assert run('unreal_check.py',game/'Missing.uproject')[0] == 2
+    (a/'Shared.cpp').write_text('#include "Same.h"\nint x = First + missing_symbol;\n')
+    (b/'Shared.cpp').write_text('#include "Same.h"\nint y = Second;\n')
+    (a/'Same.h').write_text('constexpr int First = 1;')
+    (b/'Same.h').write_text('constexpr int Second = 2;')
+    with patch.object(uc.shutil,'which',return_value=None):
+        try:
+            uc.scan(desc,True)
+        except RuntimeError as err:
+            assert 'clang++' in str(err)
+        else:
+            raise AssertionError('missing clang was ignored')
+    with patch.object(uc.shutil,'which',return_value='clang++'), patch.object(
+            uc.subprocess,'run',return_value=subprocess.CompletedProcess([],1,stderr='driver failure')):
+        try:
+            uc.scan(desc,True)
+        except RuntimeError as err:
+            assert 'driver failure' in str(err)
+        else:
+            raise AssertionError('compiler failure ignored')
+    if shutil.which('clang++'):
+        code,out = run('unreal_check.py',desc,'--types')
+        assert code==1 and 'Alpha/Shared.cpp:2' in out.replace('\\','/') and 'missing_symbol' in out and '1 errors' in out, out
+        (a/'Shared.cpp').write_text('#include "Same.h"\nint x = First;')
+        code,out = run('unreal_check.py',desc,'--types')
+        assert code == 0,out
+    (a/'Actors.h').write_text('''#include "Actors.generated.h"
+    UCLASS(
+        BlueprintType
+    )
+    class AFirst : public AActor {
+        GENERATED_BODY()
+    public:
+        UPROPERTY(ReplicatedUsing=OnRep_Value) int32 Value;
+        UFUNCTION(Server, Reliable, WithValidation) void ServerAct();
+    };
+    UCLASS()
+    class ASecond : public AActor {
+        GENERATED_BODY()
+    public:
+        UFUNCTION() void OnRep_Value();
+    };
+    USTRUCT()
+    struct FRow { int32 Count; };
+''')
+    (a/'Actors.cpp').write_text('''void ASecond::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const {
+DOREPLIFETIME(ThisClass, Value);
+}
+void AFirst::ServerAct_Implementation() {}
+''')
+    code,out = run('unreal_check.py', desc,'--format','json')
+    data=json.loads(out)
+    assert code == 1 and data['errors']==4 and data['modules']==2,out
+    for part in ('OnRep_Value is not','FRow: GENERATED_BODY','ServerAct_Validate has no body','no DOREPLIFETIME'):
+        assert part in out, out
+    h=a/'Actors.h'
+    h.write_text(h.read_text().replace('class AFirst : public AActor','class AFirst : public ABase')
+                 .replace('struct FRow {','struct FRow { GENERATED_BODY()')+
+                 '\nUCLASS()\nclass ABase : public AActor { GENERATED_BODY() public: UFUNCTION() void OnRep_Value(); };')
+    cpp=a/'Actors.cpp'
+    cpp.write_text(cpp.read_text().replace('ASecond::','AFirst::')+'\nbool AFirst::ServerAct_Validate(){return true;}')
+    code,out=run('unreal_check.py',desc,'--format','html')
+    assert code==0 and '0 errors' in out,out
+    log=game/'Build.log'
+    log.write_text('a.cpp: error C1234: issue\na.cpp: error C2345: issue\na.cpp: error C1234: issue')
+    code,out=run('log_summary.py',log)
+    assert '3 errors (2 different)' in out and '(2x)' in out,out
+    assert run('log_summary.py',log,0)[0]==2
+print('All tests passed. Clang checks:', 'enabled' if shutil.which('clang++') else 'skipped')

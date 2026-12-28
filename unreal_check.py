@@ -4,8 +4,10 @@
   python unreal_check.py <project folder>             the reflection rules, works for any project
   python unreal_check.py <project folder> --types     also a type check with clang++ against ue_mock.h
 
-Exit code 1 when there is an error. Warnings do not change the exit code.
+Exit code 1 when there is an error. Exit code 2 for incomplete checks. Warnings do not change the exit code.
 """
+import html, json, os
+from collections import defaultdict
 import argparse, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -22,9 +24,9 @@ ENGINE = {
     'AGameModeBase': 'OptionsString GameSession GameState DefaultPlayerName PlayerStateClass DefaultPawnClass',
     'AGameStateBase': 'GameModeClass PlayerArray ReplicatedWorldTimeSeconds'}
 PARENT = {'APawn': 'AActor', 'ACharacter': 'APawn', 'AHUD': 'AActor', 'AGameModeBase': 'AActor', 'AGameStateBase': 'AActor'}
-REFLECTED = re.compile(r'^(UCLASS|USTRUCT)\(([^\n]*)\)\s*\n\s*(?:class|struct)\s+(?:\w+_API\s+)?(\w+)(?:\s+final)?\s*(?::\s*public\s+(\w+)[^{;]*)?(\{)', re.M)
-PROPERTY = re.compile(r'UPROPERTY\((.*?)\)\s*([\w:<>,\s\*]+?)\s*\b(\w+)\s*(\[[^\]]*\])?\s*(?::\s*\d+\s*)?(?:=[^;]*|\{[^;]*\})?;', re.S)
-FUNCTION = re.compile(r'UFUNCTION\((.*?)\)\s*((?:virtual|static|FORCEINLINE)\s+)*([\w:<>,\*&\s]+?)\s*\b(\w+)\s*\(([^)]*)\)\s*(const)?\s*(?:override)?\s*([;{])', re.S)
+REFLECTED = re.compile(r'^[ \t]*(UCLASS|USTRUCT)\s*\(([^;{}]*?)\)\s*(?:class|struct)\s+(?:\w+_API\s+)?(\w+)(?:\s+final)?\s*(?::\s*public\s+(\w+)[^{;]*)?(\{)', re.M)
+PROPERTY = re.compile(r'UPROPERTY\s*\(((?:[^()]|\([^()]*\))*)\)\s*([\w:<>,\s\*]+?)\s*\b(\w+)\s*(\[[^\]]*\])?\s*(?::\s*\d+\s*)?(?:=[^;]*|\{[^;]*\})?;', re.S)
+FUNCTION = re.compile(r'UFUNCTION\s*\(((?:[^()]|\([^()]*\))*)\)\s*((?:virtual|static|FORCEINLINE)\s+)*([\w:<>,\*&\s]+?)\s*\b(\w+)\s*\(([^)]*)\)\s*(const)?\s*(?:override)?\s*([;{])', re.S)
 
 
 def blank(match):
@@ -39,7 +41,10 @@ def strip_comments(text):
 def block(text, start):
     """The inside of the braces that open at start."""
     depth = 0
-    for i in range(start, len(text)):
+    for token in re.finditer(r""""(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[{}]""", text[start:]):
+        if token[0] not in ('{', '}'):
+            continue
+        i = start + token.start()
         depth += (text[i] == '{')-(text[i] == '}')
         if not depth:
             return text[start+1:i]
@@ -50,14 +55,29 @@ def arguments(text):
     return [a.split('=')[0].strip() for a in re.split(r',(?![^<]*>)', text) if a.strip()]
 
 
+def walk(root):
+    def fail(error):
+        raise error
+    for folder, dirs, names in os.walk(root, onerror=fail):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP)
+        for name in sorted(names):
+            yield Path(folder) / name
+
+
 class Project:
     def __init__(self, root):
         self.root = Path(root).resolve()
-        self.modules = sorted({p.parent for p in self.root.rglob('*.Build.cs') if not SKIP & set(p.relative_to(self.root).parts)})
+        if self.root.is_file() and self.root.suffix.lower() in ('.uproject', '.uplugin'):
+            self.root = self.root.parent
+        if not str(root).strip() or not self.root.is_dir():
+            raise ValueError(f'Expected an existing folder, .uproject or .uplugin file: {root}')
+        self.modules = sorted({p.parent for p in walk(self.root) if p.name.endswith('.Build.cs')})
+        self.owner = {}
         self.files = {}
         for module in self.modules:
-            for f in sorted(module.rglob('*')):
-                if f.suffix in SOURCES and f.is_file() and not SKIP & set(f.relative_to(self.root).parts):
+            for f in walk(module):
+                if f.suffix in SOURCES and f.is_file():
+                    self.owner[f] = module
                     self.files[f] = strip_comments(f.read_text(encoding='utf-8-sig', errors='replace'))
         self.problems = []
         self.generated = {}      # file -> [(position of GENERATED_BODY, what UHT would put there)]
@@ -76,7 +96,7 @@ class Project:
                         self.say('warning', file, text, first.start(), f'{file.stem}.h should be the first include')
                 continue
             reflected = list(REFLECTED.finditer(text)); names = re.findall(r'#include\s+"([^"]+)"', text)
-            if re.search(r'^\s*(UCLASS|USTRUCT|UENUM|UINTERFACE)\(', text, re.M):
+            if re.search(r'^\s*(UCLASS|USTRUCT|UENUM|UINTERFACE)\s*\(', text, re.M):
                 if file.stem+'.generated.h' not in names:
                     self.say('error', file, text, 0, f'reflected type, but {file.stem}.generated.h is not included')
                 elif names[-1] != file.stem+'.generated.h':
@@ -96,10 +116,22 @@ class Project:
 
         code = '\n'.join(t for f, t in self.files.items())
         registered = set(re.findall(r'DOREPLIFETIME\w*\(\s*(\w+)\s*,\s*(\w+)', code))
+        callbacks = defaultdict(set)
+        for _, _, match, content, _ in classes:
+            for fn in FUNCTION.finditer(content):
+                if fn[3].strip() == 'void':
+                    callbacks[match[3]].add(fn[4])
+        for src in self.files.values():
+            for reg in re.finditer(r'\b(\w+)::GetLifetimeReplicatedProps\s*\([^)]*\)\s*(?:const\s*)?\{', src):
+                scope = block(src, reg.end()-1)
+                for field in re.findall(r'DOREPLIFETIME\w*\(\s*ThisClass\s*,\s*(\w+)', scope):
+                    registered.add((reg[1], field))
         for file, text, m, inside, base in classes:
+            for field in re.findall(r'DOREPLIFETIME\w*\(\s*ThisClass\s*,\s*(\w+)', inside):
+                registered.add((m[3], field))
             kind, name = m[1], m[3]; made = []; functions = set()
             say = lambda level, position, message: self.say(level, file, text, position, f'{name}{message}')
-            body = re.search(r'GENERATED_(?:UCLASS_|USTRUCT_)?BODY\(\)', inside)
+            body = re.search(r'GENERATED_(?:UCLASS_|USTRUCT_)?BODY\s*\(\s*\)', inside)
             if not body:
                 say('error', m.start(), ': GENERATED_BODY() is missing')
             if not re.match('[AU][A-Z]' if kind == 'UCLASS' else 'F[A-Z]', name):
@@ -123,9 +155,9 @@ class Project:
                         say('error', at, f'{what}: a Blueprint property cannot be private')
                 if re.search(r'\bReplicated(Using)?\b', spec):
                     notify = re.search(r'ReplicatedUsing\s*=\s*(\w+)', spec)
-                    if notify and not re.search(r'UFUNCTION\([^)]*\)\s*(?:virtual\s+)?void\s+'+notify[1]+r'\s*\(', code):
+                    if notify and not any(notify[1] in callbacks[c] for c in ancestors(name)):
                         say('error', at, f'{what}: {notify[1]} is not a UFUNCTION')
-                    if kind == 'UCLASS' and (name, field) not in registered and ('ThisClass', field) not in registered:
+                    if kind == 'UCLASS' and (name, field) not in registered:
                         say('error', at, f'{what}: replicated, but there is no DOREPLIFETIME for it')
             for q in FUNCTION.finditer(inside):
                 spec, result, called, given, const, end = q[1], ' '.join(q[3].split()), q[4], arguments(q[5]), q[6], q[7]
@@ -154,13 +186,17 @@ class Project:
                         say('error', at, f'{what}: an RPC cannot have an out parameter')
                     need = f'virtual void {called}_Implementation({", ".join(given)});'
                     if 'WithValidation' in spec:
-                        need += f' virtual bool {called}_Validate({", ".join(given)});'
+                        validator = re.escape(called) + r'_Validate\s*\([^;{}]*\)\s*(?:const\s*)?(?:override\s*)?\{'
+                        if not re.search(r'\b'+name+r'::'+validator, code) and not re.search(r'\b'+validator, inside):
+                            say('error', at, f'{what}_Validate has no body')
+                        if not re.search(r'\b'+called+r'_Validate\s*\(', inside):
+                            made.append(f'virtual bool {called}_Validate({", ".join(given)});')
                 elif 'BlueprintNativeEvent' in spec:
                     need = f'virtual {result} {called}_Implementation({", ".join(given)}){const};'
                 if need:
                     if not re.search(called+r'_Implementation\s*\([^)]*\)', inside):
                         made.append(need)
-                    if not re.search(r'\b'+name+'::'+called+r'_Implementation\s*\(', code) and not re.search(called+r'_Implementation\s*\([^)]*\)[^;{]*\{', inside):
+                    if not re.search(r'\b'+name+'::'+called+r'_Implementation\s*\([^;{}]*\)\s*(?:const\s*)?\{', code) and not re.search(called+r'_Implementation\s*\([^)]*\)[^;{]*\{', inside):
                         say('error', at, f'{what}_Implementation has no body')
             if body:
                 shape = (f'public: using ThisClass={name}; using Super={m[4] or "UObject"}; static UClass* StaticClass(); '+' '.join(made)+' private:'
@@ -170,65 +206,127 @@ class Project:
     def types(self, clang):
         """Every .cpp through clang++ against ue_mock.h."""
         with tempfile.TemporaryDirectory() as work:
-            work = Path(work); own = {}
-            for file in self.files:
-                own.setdefault(file.name, file)
-            for file in self.files:
+            work = Path(work)
+            paths = {f: work/'src'/f.relative_to(self.root) for f in self.files}
+            names = defaultdict(list)
+            for f in paths:
+                names[f.name].append(f)
+            mock = work/'ue_mock.h'
+            shutil.copy(HERE/'ue_mock.h', mock)
+            empty = work/'empty.h'
+            empty.write_text('')
+            include = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"', re.M)
+            for file, stripped in self.files.items():
+                target = paths[file]
+                target.parent.mkdir(parents=True, exist_ok=True)
                 text = file.read_text(encoding='utf-8-sig', errors='replace')
-                for start, end, shape in sorted(self.generated.get(file, ()), reverse=True):
-                    text = text[:start]+shape+text[end:]
-                (work/file.name).write_text(f'#line 1 "{file.relative_to(self.root).as_posix()}"\n'+('#pragma once\n#line 1\n' if file.suffix == '.h' else '')+text, encoding='utf-8')
-            for text in self.files.values():
-                for name in re.findall(r'#include\s+"([^"]+)"', text):
-                    target = work/name; plain = Path(name).name
-                    if '..' in Path(name).parts or target.exists():
-                        continue
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    if name.endswith('.generated.h'):
-                        target.write_text('')
-                    elif plain in own:
-                        target.write_text(f'#pragma once\n#include "{(work/plain).as_posix()}"\n')
-                    else:       # some header of the engine
-                        target.write_text('#pragma once\n#include "ue_mock.h"\n')
-            shutil.copy(HERE/'ue_mock.h', work/'ue_mock.h')
+                edits = list(self.generated.get(file, ()))
+                for inc in include.finditer(stripped):
+                    name = inc[1].replace('\\', '/')
+                    relative = Path(os.path.normpath(file.parent / name))
+                    options = names[Path(name).name]
+                    matches = [f for f in options if f.as_posix().endswith('/'+name)] or options
+                    local = [f for f in matches if self.owner[f] == self.owner[file]]
+                    matches = local or matches
+                    if relative in paths:
+                        header = paths[relative]
+                    elif name.endswith('.generated.h'):
+                        header = empty
+                    elif len(matches) == 1:
+                        header = paths[matches[0]]
+                    elif matches:
+                        self.say('error', file, stripped, inc.start(), f'Ambiguous include "{name}". Use a more specific path.')
+                        header = empty
+                    else:
+                        header = mock
+                    edits.append((*inc.span(1), Path(os.path.relpath(header, target.parent)).as_posix()))
+                for start, end, replacement in sorted(edits, reverse=True):
+                    text = text[:start]+replacement+text[end:]
+                display = file.relative_to(self.root).as_posix()
+                target.write_text(('#pragma once\n' if file.suffix == '.h' else '')+
+                                  f'#line 1 {json.dumps(display, ensure_ascii=False)}\n'+text, encoding='utf-8')
             macros = sorted(set(re.findall(r'\b(\w+_API)\b', '\n'.join(self.files.values()))))
             flags = [clang, '-std=c++20', '-fsyntax-only', '-fno-exceptions', '-Wall', '-Wextra', '-Wshadow-all', '-Wno-unused-parameter', '-Wno-unused-variable',
                      '-Wno-unused-private-field', '-Wno-undefined-var-template', '-Wno-undefined-inline', '-Wno-undefined-internal', '-Wno-shadow-uncaptured-local',
                      '-Wno-overloaded-virtual', '-ferror-limit=20', '-fno-caret-diagnostics', '-I'+str(work)]+[f'-D{m}=' for m in macros]
             seen = set()
-            for file in self.files:
+            for file, target in paths.items():
                 if file.suffix != '.cpp':
                     continue
-                out = subprocess.run(flags+[str(work/file.name)], capture_output=True, text=True).stderr
-                for line in out.splitlines():
+                try:
+                    result = subprocess.run(flags+[str(target)], capture_output=True,
+                                            encoding='utf-8', errors='replace', timeout=120,
+                                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                except subprocess.TimeoutExpired as exc:
+                    raise RuntimeError(f'Clang timed out checking {file}') from exc
+                failed = False
+                for line in result.stderr.splitlines():
                     m = re.match(r'(.+?):(\d+):\d+: (?:fatal )?(error|warning): (.*)', line)
-                    if m and line not in seen:
-                        seen.add(line); said = m[4]
-                        if re.search(r'^(no member named|use of undeclared|unknown type|unknown class|no matching|member access into incomplete)', said):
-                            said += '   (misspelled, or not declared in ue_mock.h yet)'
-                        self.problems.append((m[3], f'{m[1].replace(str(work)+"/", "")}:{m[2]}', said))
+                    if not m:
+                        continue
+                    failed |= m[3] == 'error'
+                    if line in seen:
+                        continue
+                    seen.add(line)
+                    said = m[4]
+                    if re.search(r'^(no member named|use of undeclared|unknown type|unknown class|no matching|member access into incomplete)', said):
+                        said += '   (misspelled, or not declared in ue_mock.h yet)'
+                    self.problems.append((m[3], f'{m[1]}:{m[2]}', said))
+                if result.returncode and not failed:
+                    raise RuntimeError(f'Clang failed on {file} ({result.returncode}): {result.stderr[:600]}')
+
+
+def scan(path, types=False):
+    project = Project(path)
+    if not project.modules:
+        raise ValueError('No *.Build.cs found. Select a C++ project or plugin containing module sources.')
+    if not project.files:
+        raise ValueError('Modules found but no source files to check.')
+    project.rules()
+    if types:
+        clang = shutil.which('clang++')
+        if not clang:
+            raise RuntimeError('Type check unavailable. Install clang++ on PATH or run without --types.')
+        if not any(f.suffix == '.cpp' for f in project.files):
+            raise ValueError('Type check requires at least one .cpp file.')
+        project.types(clang)
+    errors = sum(level == 'error' for level, _, _ in project.problems)
+    return dict(modules=len(project.modules), files=len(project.files), types=types,
+                errors=errors, warnings=len(project.problems)-errors,
+                findings=[dict(level=l, location=w, message=m) for l,w,m in project.problems])
+
+
+def render(report, fmt='text', hide=False):
+    rows = [r for r in report['findings'] if not hide or r['level']=='error']
+    if fmt == 'json':
+        return json.dumps(dict(report, findings=rows), indent=2, ensure_ascii=False)
+    summary = '{modules} modules, {files} files, {errors} errors, {warnings} warnings.'.format(**report)
+    lines = ['{location}: {level}: {message}'.format(**r) for r in rows]
+    if fmt == 'html':
+        items = ''.join('<li class="'+r['level']+'">'+html.escape(line)+'</li>' for r,line in zip(rows,lines))
+        return ('<!doctype html><meta charset="utf-8"><title>Unreal Check</title>'
+                '<style>body{font:16px system-ui;margin:4%;color:#18314d}li{padding:9px;overflow-wrap:anywhere}'
+                '.error{color:#ac2034}.warning{color:#875301}</style><h1>Unreal Check</h1>'
+                f'<p>{summary}</p><p>Clang check: {"yes" if report["types"] else "no"}</p><ol>{items}</ol>')
+    return '\n'.join(lines+[summary])
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('project'); p.add_argument('--types', action='store_true', help='also check the types, needs clang++')
+    p.add_argument('project', help='directory, .uproject or .uplugin')
+    p.add_argument('--types', action='store_true', help='also check the types, requires clang++')
     p.add_argument('--no-warnings', action='store_true')
-    a = p.parse_args(); project = Project(a.project)
-    if not project.modules:
-        sys.exit('No *.Build.cs found, is this an Unreal project?')
-    project.rules()
-    if a.types:
-        clang = shutil.which('clang++')
-        if clang:
-            project.types(clang)
-        else:
-            print('clang++ is not installed, only the reflection rules were checked.')
-    shown = [x for x in project.problems if x[0] == 'error' or not a.no_warnings]
-    for level, where, message in shown:
-        print(f'{where}: {level}: {message}')
-    errors = sum(x[0] == 'error' for x in project.problems)
-    print(f'{len(project.modules)} modules, {len(project.files)} files, {errors} errors, {len(project.problems)-errors} warnings.')
-    return bool(errors)
+    p.add_argument('--format', choices=['text','json','html'], default='text')
+    a = p.parse_args()
+    try:
+        report = scan(a.project, a.types)
+        if a.format != 'text' and hasattr(sys.stdout, 'reconfigure'):
+            sys.stdout.reconfigure(encoding='utf-8')
+        print(render(report, a.format, a.no_warnings))
+        return int(bool(report['errors']))
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f'Check incomplete: {exc}', file=sys.stderr)
+        return 2
 
 
 if __name__ == '__main__':

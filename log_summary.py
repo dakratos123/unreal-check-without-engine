@@ -13,7 +13,7 @@ SOFT = re.compile(r'\bwarning (?:C|LNK)\d+|LogScript: Warning|Failed to load|Can
 GOOD = re.compile(r'BUILD SUCCESSFUL|Result: Succeeded|Success - 0 error')
 def key(line):
     line = re.sub(r'^\s*(?:\[[^\]]*\])+', '', line)                    # time and frame
-    line = re.sub(r'\b0x[0-9a-fA-F]+\b|(?<=\D)\d{4,}\b', '#', line)     # addresses and long numbers
+    line = re.sub(r'\b0x[0-9a-fA-F]+\b|(?<!\w)\d{4,}\b', '#', line)     # addresses and long numbers
     return line.strip()
 def read(path):
     raw = path.read_bytes()
@@ -36,8 +36,19 @@ def report(path, most):
         for n, count, said in list(store.values())[:room]: print(f'   {n}{f" ({count}x)" if count > 1 else ""}: {said[:240]}')
         if len(store) > room: print(f'   ... and {len(store)-room} more')
 if __name__ == '__main__':
-    if len(sys.argv) < 2: sys.exit(__doc__)
-    where = Path(sys.argv[1]); most = int(sys.argv[2]) if len(sys.argv) > 2 else 40
-    logs = sorted(p for p in where.rglob('*') if p.suffix.lower() in ('.log', '.txt')) if where.is_dir() else [where]
-    if not logs: sys.exit('No logs there.')
-    for p in logs: report(p, most)
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('path', type=Path)
+    parser.add_argument('limit', type=int, nargs='?', default=40)
+    args = parser.parse_args()
+    if args.limit < 1:
+        parser.error('Limit must be positive.')
+    where = args.path
+    try:
+        logs = sorted(p for p in where.rglob('*') if p.is_file() and p.suffix.lower() in ('.log', '.txt')) if where.is_dir() else [where]
+        if not logs:
+            parser.error('No .log or .txt files found.')
+        for path in logs:
+            report(path, args.limit)
+    except OSError as exc:
+        parser.error(str(exc))
