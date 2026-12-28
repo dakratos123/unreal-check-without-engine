@@ -9,7 +9,7 @@ Exit code 1 when there is an error. Exit code 2 for incomplete checks. Warnings 
 import html, json, os
 from analysis_rules import analyze
 import ast_checks
-import workflow
+import ue_review as workflow
 from collections import defaultdict
 import argparse, re, shutil, subprocess, sys, tempfile
 from pathlib import Path

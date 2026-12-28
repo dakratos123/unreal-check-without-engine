@@ -1,5 +1,5 @@
 """Offline advisory checks. Never evaluate project scripts."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 import json
 import re
@@ -111,6 +111,9 @@ def analyze(p, version, api):
         s = masked[f]
         for c in api.REFLECTED.finditer(s):
             classes[c[3]] = (f,c.end(),api.block(s,c.end()-1),c[4])
+        for c in re.finditer(r'^[ \t]*(?:class|struct)\s+(?:\w+_API\s+)?(\w+)\s*(?:final\s*)?(?::\s*public\s+(\w+)[^{;]*)?\{',s,re.M):
+            if c[1] not in classes:
+                classes[c[1]] = (f,c.end(),api.block(s,c.end()-1),c[2])
         for m in METHOD.finditer(s):
             definitions[m[1]].append((f,m,api.block(s,m.end()-1)))
         for threshold,regex,tip in [
@@ -138,7 +141,7 @@ def analyze(p, version, api):
             cycle = exc.args[1]
             a,b = cycle[1],cycle[0]
             warn(a,graph[a].pop(b),'CYCLE','Consider forward declarations: '+' <- '.join(x.name for x in cycle))
-    all_code = '\n'.join(masked.values())
+    symbols = Counter(word for code in masked.values() for word in re.findall(r'\b\w+\b',code))
     for cls,(header,base,body,parent) in classes.items():
         fields = {m[3] for m in api.PROPERTY.finditer(body) if re.search(r'\bReplicated(?:Using)?\b',m[1])}
         rpcs = {m[4]:m[1] for m in api.FUNCTION.finditer(body) if re.search(r'\b(Server|Client|NetMulticast)\b',m[1])}
@@ -149,13 +152,23 @@ def analyze(p, version, api):
         for m in re.finditer(r'\bprivate\s*:(.*?)(?=\b(?:public|protected)\s*:|\Z)',body,re.S):
             for fn in re.finditer(r'(?:^|;)\s*(?:static\s+)?\w+\s+(\w+)\s*\([^;{}]*\)\s*;',m[1]):
                 name=fn[1]
-                if len(re.findall(r'\b'+name+r'\b',all_code))==1+sum(x[1][2]==name for x in definitions[cls]):
+                if symbols[name]==1+sum(x[1][2]==name for x in definitions[cls]):
                     warn(header,base+m.start(1)+fn.start(1),'UNUSED',f'No other references to private {name} found. Check external callers.')
         for f,m,code in definitions[cls]:
             name = m[2]
             declared = list(re.finditer(r'\b'+name+r'\s*\(([^(){};]*)\)\s*(const\b)?\s*(?:override\s*)?(?:final\s*)?;',body))
             if declared and signature(m[3],m[4],api.arguments) not in [signature(x[1],x[2],api.arguments) for x in declared]:
                 warn(f,m.start(),'SIGNATURE',f'{cls}::{name}: compare parameter types and const with {header.name}')
+            if declared and name!=cls:
+                def return_type(text,pos):
+                    part=text[:pos].split('\n')[-1].strip()
+                    part=re.sub(r'^.*[;{}:)]\s*','',part)
+                    part=re.sub(r'^(?:(?:static|virtual|inline|FORCEINLINE|\w+_API)\s+)+','',part)
+                    return part if re.fullmatch(r'\w+[*&]?',part) else ''
+                actual=return_type(masked[f],m.start())
+                expected={return_type(body,d.start()) for d in declared}
+                if actual and '' not in expected and actual not in expected:
+                    warn(f,m.start(),'SIGNATURE',f'{cls}::{name}: compare return type {actual} with {header.name}')
             if name==cls and (fields or rpcs):
                 if re.search(r'\bbReplicates\s*=\s*false|SetReplicates\(\s*false',code):
                     warn(f,m.start(),'REPLICATION',f'{cls}: constructor disables replication. Check network setup.')

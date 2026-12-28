@@ -9,7 +9,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 import unreal_check as uc
-import workflow as w
+import ue_review as w
 
 
 class WorkflowTests(unittest.TestCase):

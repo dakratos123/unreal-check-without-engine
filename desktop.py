@@ -13,7 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
 import unreal_check as uc
-import workflow as w
+import ue_review as w
 
 
 def snapshot(root):
