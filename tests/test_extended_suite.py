@@ -7,6 +7,8 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 import ue_api
 import check_suite as suite
+import assistant_tools
+from unittest.mock import patch
 
 
 class Suite(unittest.TestCase):
@@ -58,3 +60,15 @@ class UItem : public UBase {};
                               'y.cpp(2): fatal error C1083: foo.h'])
         self.assertEqual(groups[0]['code'],'C1083')
         self.assertEqual(groups[0]['count'],2)
+
+    def test_watch_deltas(self):
+        with patch.object(Path,'home',return_value=self.root):
+            before,status=assistant_tools.cycle(self.game)
+            self.assertEqual(status['errors'],0)
+            self.file.write_text('void Bad(){ int *p = nullptr; p->Read(); }')
+            during,status=assistant_tools.cycle(self.game,before)
+            self.assertTrue(status['new'])
+            self.assertTrue((Path(status['handoff'])/'HANDOFF.md').is_file())
+            self.file.unlink()
+            _,status=assistant_tools.cycle(self.game,during)
+            self.assertGreater(status['resolved'],0)

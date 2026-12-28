@@ -55,6 +55,7 @@ class Recovery(unittest.TestCase):
         self.assertEqual(git('show',':Item.cpp'),'stage')
 
     def test_quarantine(self):
+        (self.root/'Test.uproject').write_text('{}')
         folder=self.root/'Saved/Logs'
         folder.mkdir(parents=True)
         (folder/'out.log').write_text('test')

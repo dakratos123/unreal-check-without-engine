@@ -155,14 +155,30 @@ def cleanup_preview(root):
     for rel in ('Intermediate/Build','Intermediate/ProjectFiles','Saved/Logs'):
         f=root/rel
         if f.is_dir() and f.resolve()==f:
-            files=list(uc.walk(f))
-            if not any(x.is_symlink() or x.resolve()!=x for x in files):
-                result[rel]=sum(x.stat().st_size for x in files)
+            # Never move a source tree, repository or linked subtree with generated files.
+            total=0
+            safe=True
+            def failed(exc):
+                raise exc
+            for parent,dirs,names in os.walk(f,onerror=failed):
+                for name in dirs+names:
+                    x=Path(parent)/name
+                    if name=='.git' or x.is_symlink() or x.resolve()!=x or x.suffix in ('.uproject','.uplugin','.uasset','.umap'):
+                        safe=False
+                        break
+                    if x.is_file():
+                        total+=x.stat().st_size
+                if not safe:
+                    break
+            if safe:
+                result[rel]=total
     return result
 
 
 def quarantine(root,selected):
     root=Path(root).resolve()
+    if not any(root.glob('*.uproject')) and not any(root.glob('*.uplugin')):
+        raise ValueError('Cleanup requires a .uproject or .uplugin at the selected root')
     allowed=cleanup_preview(root)
     if not selected or not set(selected)<=allowed.keys():
         raise ValueError('Choose an available generated directory')

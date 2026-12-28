@@ -54,7 +54,14 @@ def resolve(lines):
 def doctor(root):
     root=Path(root)
     tools={k:shutil.which(k) for k in ('clang++','dotnet','git','cl','msbuild','g++','cmake')}
-    out={'platform':sys.platform,'tools':tools,'engines':[str(x) for x in engine_tools.installations()],
+    versions={}
+    for engine in engine_tools.installations():
+        try:
+            v=json.loads((engine/'Engine/Build/Build.version').read_text(encoding='utf-8-sig'))
+            versions[str(engine)]=f"{int(v['MajorVersion'])}.{int(v['MinorVersion'])}"
+        except (OSError,ValueError,TypeError,KeyError):
+            versions[str(engine)]='unknown'
+    out={'platform':sys.platform,'tools':tools,'engines':versions,
          'targets':[x.relative_to(root).as_posix() for x in uc.walk(root) if x.name.endswith('.Target.cs')],
          'descriptors':[x.name for x in root.glob('*.uproject')],
          'freeGiB':round(shutil.disk_usage(root).free/1024**3,1)}
@@ -66,6 +73,13 @@ def doctor(root):
         out['msvc']=[str(x) for parent in (pf,x86) for x in (parent/'Microsoft Visual Studio').glob('*/*/VC/Tools/MSVC/*/bin/Hostx64/x64/cl.exe')]
         out['windowsSDK']=[x.name for x in (x86/'Windows Kits/10/Include').glob('*') if (x/'um/Windows.h').is_file()]
     out['advice']=[]
+    if sys.platform=='win32':
+        if not out['msvc'] and not tools['cl']:
+            out['advice'].append('No MSVC detected. Check the Visual Studio C++ game workload or a custom installation path.')
+        if not out['windowsSDK']:
+            out['advice'].append('No Windows SDK headers detected under the standard Kits folder.')
+    if not tools['dotnet'] and not any((Path(e)/'Engine/Binaries/ThirdParty/DotNet').is_dir() for e in versions):
+        out['advice'].append('Check the bundled .NET runtime or the dotnet command on PATH.')
     if not out['targets']:
         out['advice'].append('Check Source/*.Target.cs before generating editor projects. A standalone plugin may have none.')
     if not out['engines']:
@@ -78,8 +92,8 @@ def doctor(root):
         except (ValueError,AttributeError):
             out['advice'].append('Inspect descriptor JSON: '+f.name)
             continue
-        if re.fullmatch(r'5\.\d+',str(expected)) and not any('UE_'+str(expected)==Path(e).name for e in out['engines']):
-            out['advice'].append(f'No standard UE_{expected} folder detected. Check the descriptor association and installed toolchain.')
+        if re.fullmatch(r'5\.\d+',str(expected)) and expected not in versions.values():
+            out['advice'].append(f'No matching UE {expected} Build.version detected. Check the descriptor association and installed toolchain.')
     return out
 
 
@@ -105,6 +119,9 @@ def optimize(root,info):
             hits=list(re.finditer(name,code))
             if hits and all(re.match(r'\s*[*&]',code[m.end():]) for m in hits):
                 rows.append([f,'FORWARD',dep,'Only pointer/reference uses detected. Check macros, inline bodies and required complete types.'])
+    for module,targets in info['graphs']['Modules'].items():
+        if targets:
+            rows.append([module,'MODULE-FANOUT',len(targets),'Review public dependencies and includes: '+', '.join(targets)])
     for name,item in info['methods'].items():
         if item['complexity']>10 or item['depth']>4:
             rows.append([item['file'],'SPLIT',name,'Extract independent decisions into helpers.'])
@@ -172,6 +189,13 @@ def handoff(root,report,previous=None):
           + (f'{len(new)} new and {gone} resolved findings since the supplied baseline.\n' if previous is not None else '')+
           "Start with missing includes and declarations. Verify each finding, preserve unrelated edits, then rescan. "
           "Confirm changes with an engine build when available.\n\n"+context)
+    if 'suite' in report:
+        text+='\n\n'+summary(report).split('Assets')[0]
+        if report['suite']['optimization']:
+            text+='\nReview optimization candidates (verify before editing):\n'
+            text+='\n'.join(' '.join(map(str,row))[:240] for row in report['suite']['optimization'][:5])
+    if new:
+        text+='\nNew findings since baseline:\n'+'\n'.join((row['location']+' '+row['message'])[:250] for row in new[:8])
     return dict(text=text,estimatedSourceTokens=(original+2)//3,estimatedHandoffTokens=(len(text)+2)//3,
                 new=new,resolved=gone)
 

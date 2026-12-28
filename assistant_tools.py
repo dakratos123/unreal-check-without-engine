@@ -40,19 +40,21 @@ def stamps(root):
     return {f.relative_to(root).as_posix():(f.stat().st_size,f.stat().st_mtime_ns) for f in recovery.paths(root)}
 
 
-def cycle(project,before=None,engine=None,db=None):
+def cycle(project,before=None,engine=None,db=None,checkpoint=False):
     root=review.root_of(project)
     result=suite.full(project,api_db=db)
     new,resolved=review.compare(result,before) if before else ([],0)
     dest=review.state_dir(root)/'watch'/uuid.uuid4().hex
     suite.export_ai(root,dest,result,before)
     info=dict(errors=result['errors'],warnings=result['warnings'],new=len(new),resolved=resolved,handoff=str(dest))
+    if checkpoint and not result['errors']:
+        info['gitRef']=recovery.git_checkpoint(root)
     if engine and not result['errors']:
         info['build']=engine_tools.build(project,engine)
     return result,info
 
 
-def watch(project,engine=None,db=None,alerts=False,once=False):
+def watch(project,engine=None,db=None,alerts=False,once=False,checkpoint=False):
     root=review.root_of(project)
     baseline=previous=None
     while True:
@@ -63,7 +65,7 @@ def watch(project,engine=None,db=None,alerts=False,once=False):
                 if current!=stamps(root):
                     continue
             before=baseline
-            baseline,status=cycle(project,before,engine,db)
+            baseline,status=cycle(project,before,engine,db,checkpoint)
             previous=current
             print(json.dumps(status,ensure_ascii=False),flush=True)
             if alerts:
@@ -79,10 +81,10 @@ def watch(project,engine=None,db=None,alerts=False,once=False):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest='task',required=True)
-    for task in ('full','doctor','handoff','watch','snapshot','timeline','compare','restore','checkpoint','clean'):
+    for task in ('mcp-config','full','doctor','handoff','watch','snapshot','timeline','compare','restore','checkpoint','clean'):
         cmd=sub.add_parser(task)
         cmd.add_argument('project',type=Path)
-        if task in ('full','handoff','watch'):
+        if task in ('full','handoff','watch','mcp-config'):
             cmd.add_argument('--api-db',type=Path)
         if task=='full':
             cmd.add_argument('--json',action='store_true')
@@ -92,6 +94,7 @@ def main():
             cmd.add_argument('folder',type=Path)
             cmd.add_argument('--baseline',type=Path)
         if task=='watch':
+            cmd.add_argument('--git-checkpoint',action='store_true',help='create a local Git ref on each error-free scan')
             cmd.add_argument('--notify',action='store_true')
             cmd.add_argument('--once',action='store_true')
             cmd.add_argument('--build-with',type=Path,help='run trusted builds on every error-free scan')
@@ -118,12 +121,18 @@ def main():
         if not a.project.exists() or (a.project.is_file() and a.project.suffix not in ('.uproject','.uplugin')):
             raise ValueError('Select a folder, .uproject or .uplugin')
         root=review.root_of(a.project)
+    if task=='mcp-config':
+        args=[str(Path(__file__).resolve().with_name('ue_mcp.py')),str(a.project.resolve())]
+        if a.api_db:
+            args.extend(['--api-db',str(a.api_db.resolve(strict=True))])
+        print(json.dumps({'mcpServers':{'unreal-check':{'command':sys.executable,'args':args}}},indent=2))
+        return 0
     if task=='full':
         report=suite.full(a.project,a.ue,ast=a.ast,api_db=a.api_db)
         print(json.dumps(report,indent=2) if a.json else suite.summary(report)+'\n'+suite.uc.render(report))
         return int(report['errors']>0)
     if task=='watch':
-        return watch(a.project,a.build_with,a.api_db,a.notify,a.once)
+        return watch(a.project,a.build_with,a.api_db,a.notify,a.once,a.git_checkpoint)
     if task=='handoff':
         previous=json.loads(a.baseline.read_text(encoding='utf-8-sig')) if a.baseline else None
         result=suite.export_ai(root,a.folder,suite.full(a.project,api_db=a.api_db),previous)
