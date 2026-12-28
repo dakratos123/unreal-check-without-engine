@@ -72,6 +72,8 @@ TIPS={'LNK2019':'Check the missing definition and Build.cs dependencies.',
 def build(project,engine,target=None):
     cmd=command(project,engine,target)
     root=Path(cmd[4].split('=',1)[1]).parent
+    import recovery
+    key=recovery.snapshot(root,'UE build input')
     folder=state_dir(root)/'builds'
     folder.mkdir(parents=True,exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=folder,prefix='build-',suffix='.log',delete=False) as log:
@@ -89,6 +91,8 @@ def build(project,engine,target=None):
             'target':cmd[1],'log':str(path),'first':errors[0] if errors else '',
             'hint':next((v for k,v in TIPS.items() if errors and k in errors[0]),'Check the full build log.'),
             'later':errors[1:]}
+    record['snapshot']=key
+    record['restorableSuccess']=proc.returncode==0 and recovery.mark_success(root,key)
     with (folder/'history.jsonl').open('a',encoding='utf8') as out:
         out.write(json.dumps(record)+'\n')
     return record
