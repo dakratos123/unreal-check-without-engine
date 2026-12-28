@@ -12,6 +12,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
+import desktop_tools
 import unreal_check as uc
 import ue_review as w
 
@@ -112,7 +113,13 @@ class Window:
         ttk.Checkbutton(row,text='Čeština',variable=self.cs,command=self.translate).pack(side='right')
         ttk.Label(row,textvariable=self.status,foreground=green).pack(side='right',padx=10)
         row=bar()
-        entry=ttk.Entry(row,textvariable=self.path)
+        recent=Path.home()/'.unreal-check'/'recent.json'
+        try:
+            paths=json.loads(recent.read_text(encoding='utf8'))
+        except (OSError,ValueError):
+            paths=[]
+        self.recent=recent
+        self.entry=entry=ttk.Combobox(row,textvariable=self.path,values=paths)
         entry.pack(side='left',fill='x',expand=True)
         entry.bind('<Return>',lambda e:self.safe(self.start))
         btn('Project','Projekt',lambda:self.choose(False))
@@ -154,6 +161,7 @@ class Window:
         btn('Fix','Opravit',lambda:self.fix(False))
         btn('Fix All Safe Issues','Opravit bezpečné',lambda:self.fix(True))
         btn('Undo','Vrátit',self.undo)
+        btn('Tools','Nástroje',lambda:desktop_tools.panel(self))
         add(ttk.Label(bar(),foreground='#9fb4ca'),'Use Clang only on trusted projects. Copy for AI stays on your clipboard.',
             'Clang používej jen u důvěryhodných projektů. Text pro AI zůstane ve schránce.')
         self.translate()
@@ -231,6 +239,9 @@ class Window:
                 else:
                     self.cfg,self.root,self.track,self.report,self.saved,previous=value
                     self.fresh,self.resolved=w.compare(self.report,previous) if previous else ([],0)
+                    paths=[self.cfg[0]]+[p for p in self.entry['values'] if p!=self.cfg[0]][:7]
+                    self.entry.configure(values=paths)
+                    self.recent.write_text(json.dumps(paths),encoding='utf8')
                     self.summary()
                     self.populate()
         except Empty:
