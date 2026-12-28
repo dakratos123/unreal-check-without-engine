@@ -49,3 +49,40 @@ def custom(project,packs,ignore):
     if ignore:
         project.problems[:]=[(level,file,msg) for level,file,msg in project.problems if
            level!='warning' or not any(msg.startswith(f'[{code}]') for code in ignore)]
+
+
+def limit_memory(mb):
+    """CLI-only per-process address space (Linux) or committed bytes (Windows)."""
+    import sys
+    if not 128<=mb<=1048576:
+        raise ValueError('Choose a memory limit between 128 and 1048576 MiB')
+    size=mb*1024**2
+    if sys.platform.startswith('linux'):
+        import resource
+        soft,hard=resource.getrlimit(resource.RLIMIT_AS)
+        if soft!=resource.RLIM_INFINITY:
+            size=min(soft,size)
+        resource.setrlimit(resource.RLIMIT_AS,(size,hard))
+    elif sys.platform=='win32':
+        import ctypes as c
+        from ctypes import wintypes as w
+        class Limits(c.Structure):
+            _fields_=[('times',c.c_longlong*2),('flags',w.DWORD),('min',c.c_size_t),
+                      ('max',c.c_size_t),('count',w.DWORD),('affinity',c.c_size_t),
+                      ('priority',w.DWORD),('scheduling',w.DWORD)]
+        class Extended(c.Structure):
+            _fields_=[('basic',Limits),('io',c.c_ulonglong*6),('process',c.c_size_t),
+                      ('job',c.c_size_t),('peaks',c.c_size_t*2)]
+        kernel=c.WinDLL('kernel32',use_last_error=True)
+        kernel.CreateJobObjectW.restype=w.HANDLE
+        kernel.GetCurrentProcess.restype=w.HANDLE
+        kernel.SetInformationJobObject.argtypes=[w.HANDLE,c.c_int,c.c_void_p,w.DWORD]
+        kernel.AssignProcessToJobObject.argtypes=[w.HANDLE,w.HANDLE]
+        info=Extended()
+        info.basic.flags=0x100
+        info.process=size
+        job=kernel.CreateJobObjectW(None,None)
+        if not job or not kernel.SetInformationJobObject(job,9,c.byref(info),c.sizeof(info)) or not kernel.AssignProcessToJobObject(job,kernel.GetCurrentProcess()):
+            raise c.WinError(c.get_last_error())
+    else:
+        raise ValueError('Memory ceiling supported on Windows and Linux only')

@@ -326,6 +326,7 @@ def render(report, fmt='text', hide=False):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('project', help='directory, .uproject or .uplugin')
+    p.add_argument('--ram-mb',type=int,help='optional process memory limit on Windows or Linux')
     p.add_argument('--workers', type=int, default=0, help='source reader threads, 0 = automatic')
     p.add_argument('--max-source-mb',type=int,default=0,help='stop before loading larger C++ source sets')
     p.add_argument('--no-cache',action='store_true')
@@ -346,6 +347,10 @@ def main():
     edits.add_argument('--undo',action='store_true',help='restore last generated header edit batch')
     a = p.parse_args()
     try:
+        if a.ram_mb is not None:
+            if a.fix or a.undo:
+                raise ValueError("Use --ram-mb for read-only checks only")
+            scan_options.limit_memory(a.ram_mb)
         root = workflow.root_of(a.project)
         if a.undo:
             workflow.undo(root)
@@ -384,7 +389,10 @@ def main():
         else:
             print(output)
         return int(bool(report['errors']))
-    except (OSError, RuntimeError, ValueError, KeyError, TypeError, MemoryError) as exc:
+    except MemoryError:
+        print('Check incomplete: memory limit reached',file=sys.stderr)
+        return 2
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         print(f'Check incomplete: {exc}', file=sys.stderr)
         return 2
 

@@ -31,13 +31,14 @@ jobs:
           Join-Path $env:ProgramFiles 'LLVM\bin' | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       - run: clang++ --version
       - run: python tests/test_all.py
+      - run: python unreal_check.py tests/Fine --ram-mb 1024 --workers 1
       - run: python -m unittest discover -s tests -p "test_extended*.py"
       - if: runner.os == 'Linux'
         run: xvfb-run -a python tests/gui_smoke.py
       - if: runner.os == 'Windows'
         run: |
-          python -m pip install pyinstaller
-          python -m PyInstaller --onefile --windowed --name UnrealCheck --add-data "ue_mock.h:." desktop.py
+          python -m pip install pyinstaller tkinterdnd2
+          python -m PyInstaller --collect-all tkinterdnd2 --onefile --windowed --name UnrealCheck --add-data "ue_mock.h:." desktop.py
       - name: Launch packaged app and scan clean project
         if: runner.os == 'Windows'
         shell: pwsh

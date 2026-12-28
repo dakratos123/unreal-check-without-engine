@@ -13,6 +13,11 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
 import desktop_tools
+import portable_updates
+try:
+    from tkinterdnd2 import TkinterDnD, DND_FILES
+except ImportError:
+    TkinterDnD=None
 import unreal_check as uc
 import ue_review as w
 
@@ -122,6 +127,13 @@ class Window:
         self.entry=entry=ttk.Combobox(row,textvariable=self.path,values=paths)
         entry.pack(side='left',fill='x',expand=True)
         entry.bind('<Return>',lambda e:self.safe(self.start))
+        if hasattr(entry,'drop_target_register') and hasattr(win,'TkdndVersion'):
+            entry.drop_target_register(DND_FILES)
+            def drop(event):
+                paths=win.tk.splitlist(event.data)
+                if len(paths)==1:
+                    self.path.set(paths[0])
+            entry.dnd_bind('<<Drop>>',drop)
         btn('Project','Projekt',lambda:self.choose(False))
         btn('Folder','Složka',lambda:self.choose(True))
         self.run=btn('Scan','Spustit',self.start,True)
@@ -164,8 +176,38 @@ class Window:
         btn('Tools','Nástroje',lambda:desktop_tools.panel(self))
         add(ttk.Label(bar(),foreground='#9fb4ca'),'Use Clang only on trusted projects. Copy for AI stays on your clipboard.',
             'Clang používej jen u důvěryhodných projektů. Text pro AI zůstane ve schránce.')
+        self.update_flag=Path.home()/'.unreal-check'/'updates-enabled'
+        self.updates=tk.BooleanVar(value=self.update_flag.is_file())
+        self.update_result=Queue()
+        update_box=ttk.Checkbutton(top,variable=self.updates,command=lambda:self.safe(self.toggle_updates))
+        self.labels.append((update_box,'Download source updates from GitHub on startup','Stahovat aktualizace zdrojů z GitHubu při spuštění'))
+        update_box.pack(anchor='w')
         self.translate()
+        if self.updates.get() and '--self-test' not in sys.argv:
+            self.toggle_updates()
         win.after(150,self.poll)
+
+    def toggle_updates(self):
+        if not self.updates.get():
+            self.update_flag.unlink(missing_ok=True)
+            return
+        self.update_flag.parent.mkdir(parents=True,exist_ok=True)
+        self.update_flag.touch()
+        def work():
+            try:
+                self.update_result.put(portable_updates.stage(self.update_flag.parent/'updates'))
+            except Exception as exc:
+                self.update_result.put(exc)
+        def done():
+            try:
+                result=self.update_result.get_nowait()
+            except Empty:
+                self.win.after(250,done)
+                return
+            if self.updates.get():
+                self.show(self.tr('Source update (extract separately)','Aktualizace zdrojů (rozbal samostatně)')+'\n'+str(result))
+        Thread(target=work,daemon=True).start()
+        self.win.after(250,done)
 
     def tr(self,en,cz):
         return cz if self.cs.get() else en
@@ -374,7 +416,10 @@ class Window:
 
 
 def main():
-    win=tk.Tk()
+    if TkinterDnD:
+        win=TkinterDnD.Tk()
+    else:
+        win=tk.Tk()
     if sys.argv[1:2]==['--self-test']:
         win.withdraw()
         Window(win)
