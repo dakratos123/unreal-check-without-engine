@@ -61,3 +61,25 @@ jobs:
       - run: python -m pip install playwright
       - run: python -m playwright install chromium --only-shell
       - run: python tests/browser_smoke.py
+  vscode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Validate editor diagnostics and package VSIX
+        run: |
+          python3 unreal_check.py tests/Broken --format json --output /tmp/broken.json || test "$?" -eq 1
+          node tests/vscode_test.js < /tmp/broken.json
+          mkdir integrations/vscode/checker
+          cp unreal_check.py ue_review.py analysis_rules.py symbol_checks.py scan_options.py ast_checks.py integrations/vscode/checker/
+          cp LICENSE integrations/vscode/
+          cd integrations/vscode
+          python3 checker/unreal_check.py ../../tests/Fine
+          npx --yes @vscode/vsce@3 package --no-dependencies --out UnrealCheck.vsix
+      - uses: actions/upload-artifact@v7
+        with:
+          name: UnrealCheck-VSCode
+          path: integrations/vscode/UnrealCheck.vsix
+          if-no-files-found: error
