@@ -62,6 +62,23 @@ jobs:
       - run: python -m pip install playwright
       - run: python -m playwright install chromium --only-shell
       - run: python tests/browser_smoke.py
+      - name: Capture browser example
+        run: |
+          python - <<'PY'
+          import base64, textwrap
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as pw:
+              browser = pw.chromium.launch()
+              page = browser.new_page(viewport={"width": 1050, "height": 800}, offline=True)
+              page.goto(Path("index.html").resolve().as_uri())
+              page.click("#demo")
+              page.wait_for_selector("text=4 findings")
+              data = page.screenshot(full_page=True, type="jpeg", quality=78)
+              for line in textwrap.wrap(base64.b64encode(data).decode(), 3500):
+                  print("EXAMPLE_JPG_" + line)
+              browser.close()
+          PY
   vscode:
     runs-on: ubuntu-latest
     steps:
