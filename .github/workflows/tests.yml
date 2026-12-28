@@ -10,8 +10,8 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Select a compatible Windows compiler
@@ -38,8 +38,15 @@ jobs:
         run: |
           python -m pip install pyinstaller
           python -m PyInstaller --onefile --windowed --name UnrealCheck --add-data "ue_mock.h:." desktop.py
+      - name: Launch packaged app and scan clean project
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $app = Start-Process -FilePath dist/UnrealCheck.exe -ArgumentList '--self-test','tests/Fine' -PassThru -Wait
+          if ($app.ExitCode -ne 0) { throw "Packaged scan failed ($($app.ExitCode))" }
       - if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: UnrealCheck-Windows
           path: dist/UnrealCheck.exe
@@ -47,8 +54,8 @@ jobs:
   browser:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: python -m pip install playwright

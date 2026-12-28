@@ -364,6 +364,15 @@ class Window:
 
 def main():
     win=tk.Tk()
+    if sys.argv[1:2]==['--self-test']:
+        win.withdraw()
+        Window(win)
+        win.update_idletasks()
+        r=uc.scan(sys.argv[2])
+        win.destroy()
+        if r['findings'] or not (uc.HERE/'ue_mock.h').is_file():
+            raise SystemExit(1)
+        return
     Window(win)
     win.mainloop()
 
