@@ -1,0 +1,12 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.2.0",
+  "FriendlyName": "Unreal Check",
+  "Description": "Editor diagnostics for Blueprint graphs and asset metadata.",
+  "Category": "Developer",
+  "EnabledByDefault": false,
+  "CanContainContent": false,
+  "IsBetaVersion": true,
+  "Modules": [{"Name":"UnrealCheck","Type":"Editor","LoadingPhase":"PostEngineInit"}]
+}

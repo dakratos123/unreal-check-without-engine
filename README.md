@@ -1,6 +1,10 @@
 # Unreal Check
 
-Check Unreal Engine 5 C++ projects for common reflection, replication and RPC mistakes before you start a full build. Run a quick offline scan in your browser or use Python 3.9+ for the full reflection checks. It needs no Unreal installation, project generation or Python packages.
+Unreal Check is a free, open-source desktop application for Unreal Engine 5 developers. Review C++ changes, check Blueprint selections, compare frame captures and investigate multiplayer or packaging problems. Basic checks run locally without installing Unreal Engine.
+
+**Windows** — [Download the portable app](https://github.com/dakratos123/unreal-check-without-engine/releases/latest/download/UnrealCheck-Windows-x64.zip), extract the ZIP and open **UnrealCheck.exe**. Select **Game tools** to try the included examples.
+
+**Česky** — Rozbal ZIP, spusť **UnrealCheck.exe**, zapni **Čeština** a otevři **Vývoj hry**. [Český návod a ukázky](GAME_TOOLS.md) · [Plná kontrola a propojení s AI](ASSISTANT.md)
 
 ## Downloads
 
@@ -9,11 +13,26 @@ Check Unreal Engine 5 C++ projects for common reflection, replication and RPC mi
 | [Windows x64](https://github.com/dakratos123/unreal-check-without-engine/releases/latest/download/UnrealCheck-Windows-x64.zip) | Extract and open **UnrealCheck.exe**. No separate Python install. Unsigned executable. |
 | [Offline browser](https://github.com/dakratos123/unreal-check-without-engine/releases/latest/download/UnrealCheck-Browser.zip) | Extract and open **index.html** for quick header checks. |
 | [VS Code](https://github.com/dakratos123/unreal-check-without-engine/releases/latest/download/UnrealCheck.vsix) | Install from VSIX. Requires Python 3.9+. |
+| [Editor plugin preview](https://github.com/dakratos123/unreal-check-without-engine/releases/latest/download/UnrealCheck-EditorPlugin.zip) | Optional UE5 C++ source plugin. Requires compilation. [Installation](GAME_TOOLS.md#editor-plugin-and-asset-optimizer-preview). |
 | [Source, Linux, CLI and MCP](https://github.com/dakratos123/unreal-check-without-engine/releases/latest/download/UnrealCheck-Source.zip) | Extract outside the game and follow [Quick start](#quick-start). |
 
 [Release notes and checksums](https://github.com/dakratos123/unreal-check-without-engine/releases/latest) · [Český návod a MCP](ASSISTANT.md) · [Known limitations](#known-limitations) · [MIT license](LICENSE)
 
-Use this for quick feedback during development, code review or continuous integration. It reads your source files and prints findings to the terminal. A clean report still needs confirmation with UnrealHeaderTool and a real build.
+## What you can do in v0.2.0
+
+| Tool | What it checks | Required input |
+| --- | --- | --- |
+| Project Manager | Find games, mark favorites, review size, Git branch, recent checks, builds and backups | A folder you choose. Optional public GitHub lookup |
+| AI Code Guardian | Compare removed files, public signatures, dependencies and regressions. Prepare a repair prompt | Two versions of a C++ project |
+| Blueprint Analyzer | Inspect execution links, Tick, custom events, orphaned pins and cycles | Copied graph text |
+| Frame profiler | Chart FPS, frame-time spikes, memory, CPU/GPU timings and before/after differences | Frame CSV exports |
+| Packaging Doctor | Review maps, GameMode, Shipping flags, debug files and runtime dependencies | Project settings, optional staged build and log |
+| Editor plugin | Inspect loaded Blueprints before play, open affected assets and export metadata before packaging | UE5 editor and C++ toolchain |
+| Asset Optimizer | Review collision, LODs, Nanite, textures, material families and registry references | Plugin JSON export |
+| Multiplayer Test Lab | Launch a local server with up to four clients, request lag and packet loss, restart a client and compare state markers | UE5 and instrumented game logs, or existing log files |
+| Test generator | Create reflection and RPC automation test drafts and suggested gameplay scenarios | C++ headers. UE5 required to run tests |
+
+[Open the guide and examples](GAME_TOOLS.md). The editor plugin and live UE sessions are experimental. The release checks cover offline analysis, packaging and simulated process control. An installed UE build, a live game session and macOS remain unverified. A clean static report still needs confirmation with UnrealHeaderTool and a real build.
 
 ## Full project check and AI
 

@@ -1,0 +1,2 @@
+UE_CHECK pickup.01.owner=player1
+UE_CHECK hunt.01.exitLocked=false

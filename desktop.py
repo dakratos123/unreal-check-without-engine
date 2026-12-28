@@ -14,6 +14,7 @@ from tkinter.scrolledtext import ScrolledText
 
 import desktop_tools
 import desktop_suite
+import desktop_games
 import portable_updates
 try:
     from tkinterdnd2 import TkinterDnD, DND_FILES
@@ -55,6 +56,7 @@ def editor(name,file,line):
 class Window:
     def __init__(self,win):
         self.win=win
+        win.protocol('WM_DELETE_WINDOW',self.close)
         win.title('Unreal Check   /   UE5 C++')
         win.geometry('1120x735')
         win.minsize(890,570)
@@ -118,6 +120,7 @@ class Window:
         row=bar()
         ttk.Label(row,text='UNREAL  /  CHECK',font=('TkDefaultFont',16,'bold'),foreground=green).pack(side='left')
         btn('Settings','Nastavení',lambda:desktop_tools.preferences(self))
+        btn('Game tools','Vývoj hry',lambda:desktop_games.GameWindow(self))
         ttk.Checkbutton(row,text='Čeština',variable=self.cs,command=self.translate).pack(side='right')
         ttk.Label(row,textvariable=self.status,foreground=green).pack(side='right',padx=10)
         row=bar()
@@ -190,6 +193,14 @@ class Window:
         if self.updates.get() and '--self-test' not in sys.argv:
             self.toggle_updates()
         win.after(150,self.poll)
+
+    def close(self):
+        for window in getattr(self,'game_windows',[]):
+            if window.busy:
+                window.win.lift()
+                window.close()
+                return
+        self.win.destroy()
 
     def toggle_updates(self):
         if not self.updates.get():
@@ -426,8 +437,13 @@ def main():
         win=tk.Tk()
     if sys.argv[1:2]==['--self-test']:
         win.withdraw()
-        Window(win)
+        app=Window(win)
+        games=desktop_games.GameWindow(app)
+        games.show({'fpsTimeline':[60,30,60]})
         win.update_idletasks()
+        if not games.chart.find_all():
+            raise SystemExit(1)
+        games.close()
         r=uc.scan(sys.argv[2])
         win.destroy()
         if r['findings'] or not (uc.HERE/'ue_mock.h').is_file():
