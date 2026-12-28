@@ -7,6 +7,8 @@
 Exit code 1 when there is an error. Exit code 2 for incomplete checks. Warnings do not change the exit code.
 """
 import html, json, os
+from analysis_rules import analyze
+import ast_checks
 from collections import defaultdict
 import argparse, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -203,7 +205,7 @@ class Project:
                          if kind == 'UCLASS' else 'static UScriptStruct* StaticStruct();')
                 self.generated.setdefault(file, []).append((base+body.start(), base+body.end(), shape))
 
-    def types(self, clang):
+    def types(self, clang, ast=False):
         """Every .cpp through clang++ against ue_mock.h."""
         with tempfile.TemporaryDirectory() as work:
             work = Path(work)
@@ -259,6 +261,9 @@ class Project:
                                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
                 except subprocess.TimeoutExpired as exc:
                     raise RuntimeError(f'Clang timed out checking {file}') from exc
+                if ast and not result.returncode and 'Tick' in self.files[file]:
+                    for line,tip in ast_checks.run(flags,target,file,self.files[file]):
+                        self.problems.append(('warning',f'{file.relative_to(self.root)}:{line}','[AST] '+tip))
                 failed = False
                 for line in result.stderr.splitlines():
                     m = re.match(r'(.+?):(\d+):\d+: (?:fatal )?(error|warning): (.*)', line)
@@ -276,22 +281,24 @@ class Project:
                     raise RuntimeError(f'Clang failed on {file} ({result.returncode}): {result.stderr[:600]}')
 
 
-def scan(path, types=False):
+def scan(path, types=False, version="auto", ast=False):
+    types = types or ast
     project = Project(path)
     if not project.modules:
         raise ValueError('No *.Build.cs found. Select a C++ project or plugin containing module sources.')
     if not project.files:
         raise ValueError('Modules found but no source files to check.')
     project.rules()
+    version = analyze(project, version, sys.modules[__name__])
     if types:
         clang = shutil.which('clang++')
         if not clang:
             raise RuntimeError('Type check unavailable. Install clang++ on PATH or run without --types.')
         if not any(f.suffix == '.cpp' for f in project.files):
             raise ValueError('Type check requires at least one .cpp file.')
-        project.types(clang)
+        project.types(clang, ast)
     errors = sum(level == 'error' for level, _, _ in project.problems)
-    return dict(modules=len(project.modules), files=len(project.files), types=types,
+    return dict(ast=ast, version=version, modules=len(project.modules), files=len(project.files), types=types,
                 errors=errors, warnings=len(project.problems)-errors,
                 findings=[dict(level=l, location=w, message=m) for l,w,m in project.problems])
 
@@ -314,12 +321,14 @@ def render(report, fmt='text', hide=False):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('project', help='directory, .uproject or .uplugin')
+    p.add_argument('--ast', action='store_true', help='inspect Clang Tick ASTs (implies --types)')
+    p.add_argument('--ue', default='auto', help='auto or 5.x')
     p.add_argument('--types', action='store_true', help='also check the types, requires clang++')
     p.add_argument('--no-warnings', action='store_true')
     p.add_argument('--format', choices=['text','json','html'], default='text')
     a = p.parse_args()
     try:
-        report = scan(a.project, a.types)
+        report = scan(a.project, a.types, a.ue, a.ast)
         if a.format != 'text' and hasattr(sys.stdout, 'reconfigure'):
             sys.stdout.reconfigure(encoding='utf-8')
         print(render(report, a.format, a.no_warnings))
