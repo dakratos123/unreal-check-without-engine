@@ -205,3 +205,27 @@ def run_session(game,cmds,duration=60,reconnect=False,startup=12):
         report['status']='incomplete or runtime errors'
     (dest/'report.json').write_text(json.dumps(report,indent=2),encoding='utf8')
     return report
+
+
+def automation_commands(game,engine):
+    project=descriptor(game)
+    reports=review.state_dir(project.parent)/'automation'/datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    return [editor(engine),str(project),'-unattended','-nop4','-NullRHI','-nosound',
+            '-ExecCmds=Automation RunTests UnrealCheck','-TestExit=Automation Test Queue Empty',
+            '-ReportExportPath='+str(reports)]
+
+
+def automation(cmd,game):
+    reports=Path(cmd[-1].split('=',1)[1])
+    reports.mkdir(parents=True,exist_ok=False)
+    with (reports/'process.log').open('wb') as out:
+        proc=subprocess.run(cmd,cwd=descriptor(game).parent,stdout=out,stderr=subprocess.STDOUT,timeout=900)
+    index=reports/'index.json'
+    result=dict(exitCode=proc.returncode,folder=str(reports),status='No confirmed tests')
+    if index.exists():
+        data=json.loads(index.read_text(encoding='utf-8-sig'))
+        tests=data.get('tests',[])
+        result['cases']=[(t.get('fullTestPath'),t.get('state')) for t in tests]
+        if tests:
+            result['status']='passed' if not proc.returncode and all(t.get('state') in ('Success','SuccessWithWarnings') for t in tests) else 'review failures or skipped tests'
+    return result

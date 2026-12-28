@@ -14,6 +14,7 @@ from tkinter.scrolledtext import ScrolledText
 
 import desktop_tools
 import desktop_suite
+import desktop_games
 import portable_updates
 try:
     from tkinterdnd2 import TkinterDnD, DND_FILES
@@ -118,6 +119,7 @@ class Window:
         row=bar()
         ttk.Label(row,text='UNREAL  /  CHECK',font=('TkDefaultFont',16,'bold'),foreground=green).pack(side='left')
         btn('Settings','Nastavení',lambda:desktop_tools.preferences(self))
+        btn('Game tools','Vývoj hry',lambda:desktop_games.GameWindow(self))
         ttk.Checkbutton(row,text='Čeština',variable=self.cs,command=self.translate).pack(side='right')
         ttk.Label(row,textvariable=self.status,foreground=green).pack(side='right',padx=10)
         row=bar()
