@@ -2,7 +2,7 @@
 from collections import defaultdict
 import re
 
-DECL = re.compile(r'(?:^|[;}:\n])\s*(?:(?:virtual|static|explicit|inline|FORCEINLINE)\s+)*'
+DECL = re.compile(r'(?:^|(?<=[;}:\n]))\s*(?:(?:virtual|static|explicit|inline|FORCEINLINE)\s+)*'
                   r'(?:(?:[\w:<>]+[*&]?)[ \t]+)?(\w+)\s*\(([^();{}]*)\)\s*(const\b)?\s*'
                   r'(?:override\s*)?(?:final\s*)?;',re.M)
 CALL = re.compile(r'(?<![.>:])\b(\w+)\s*\(')
@@ -33,10 +33,13 @@ def check(classes,definitions,masked,signature,api,warn):
                 continue
             if (name,signature(decl[2],decl[3],api.arguments)) not in defined:
                 warn(header,base+decl.start(1),'LINK-MISSING',f'{cls}::{name} called locally without matching definition. Check the .cpp and linked modules.')
-        for name in re.findall(r'\b(?:class\s+)?\w+\s*\*\s*(\w+)\s*;',body):
+        for field in re.finditer(r'\b(?:(?:class\s+)?\w+\s*\*\s*|(?:bool|u?int(?:8|16|32|64)?|float|double)\s+)(\w+)\s*;',body):
+            name=field[1]
+            if body.count('{',0,field.start())!=body.count('}',0,field.start()):
+                continue
             for file,m,code in methods:
                 if m[2]==cls and parent is None and not re.search(r'\b'+name+r'\s*=',code):
-                    warn(header,base+body.find(name),'INIT',f'{cls}::{name}: check pointer initialization in the constructor.')
+                    warn(header,base+field.start(1),'INIT',f'{cls}::{name}: check member initialization in the constructor.')
                 for func,fields in deletes.items():
                     if name in fields:
                         hit=re.search(r'\b'+func+r'\s*\([^;]*\)\s*;\s*(?:this->)?'+name+r'\s*->',code)

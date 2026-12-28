@@ -143,3 +143,43 @@ def panel(app):
     show(str(root)+'\n\n'+tr('Export to new files. Review file checks a proposed replacement in a temporary project. Only run builds on trusted projects.',
                               'Exportuj do nových souborů. Prověřit změnu zkontroluje nový obsah v dočasné kopii projektu. Sestavuj jen důvěryhodné projekty.'))
     return win
+
+
+def preferences(app):
+    """Options deliberately live in the session, never in the inspected project."""
+    win=tk.Toplevel(app.win)
+    tr=app.tr
+    win.title(tr('Scan settings','Nastavení kontroly'))
+    win.configure(bg='#101923')
+    form=ttk.Frame(win,padding=16)
+    form.pack(fill='both',expand=True)
+    opt=app.options
+    workers=tk.StringVar(value=str(opt['workers']))
+    budget=tk.StringVar(value=str(opt['max_mb']))
+    cache=tk.BooleanVar(value=opt['cache'])
+    ignore=tk.StringVar(value=', '.join(opt['ignore']))
+    rules=tk.StringVar(value=opt['packs'][0] if opt['packs'] else '')
+    for i,(label,var) in enumerate([(tr('Readers (0 = automatic)','Počet vláken (0 = automaticky)'),workers),
+            (tr('Source MiB (0 = unlimited)','Limit zdrojů v MiB (0 = bez limitu)'),budget),
+            (tr('Ignore codes, e.g. CAST, TIMER','Vynechat kódy, např. CAST, TIMER'),ignore),
+            (tr('JSON rule pack','Pravidla JSON'),rules)]):
+        ttk.Label(form,text=label).grid(row=i,column=0,sticky='w')
+        ttk.Entry(form,textvariable=var,width=38).grid(row=i,column=1)
+    def browse():
+        path=filedialog.askopenfilename(parent=win,filetypes=[('JSON','*.json')])
+        if path:
+            rules.set(path)
+    ttk.Button(form,text='…',command=browse).grid(row=3,column=2)
+    ttk.Checkbutton(form,text=tr('Cache preprocessed files','Ukládat zpracované soubory v paměti'),variable=cache).grid(row=4,columnspan=2,sticky='w')
+    def save():
+        count,mb=int(workers.get()),int(budget.get())
+        if not 0<=count<=32 or mb<0:
+            raise ValueError(tr('Use 0–32 readers and a nonnegative limit.','Zadej 0–32 vláken a nezáporný limit.'))
+        codes=[x.strip().upper() for x in ignore.get().split(',') if x.strip()]
+        app.options=dict(workers=count,max_mb=mb,cache=cache.get(),ignore=codes,packs=[rules.get()] if rules.get() else [])
+        if not cache.get():
+            pt.uc.scan_options.cached.cache_clear()
+        win.destroy()
+    ttk.Button(form,text=tr('Use for this session','Použít pro tuto relaci'),command=lambda:app.safe(save)).grid(row=5,column=1)
+    win.grab_set()
+    return win

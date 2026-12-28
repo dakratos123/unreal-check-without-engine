@@ -71,6 +71,7 @@ class Window:
         self.ide=tk.StringVar(value='VS Code')
         self.filter=tk.StringVar(value='All')
         self.status=tk.StringVar(value='UE5   /   C++')
+        self.options=dict(workers=0,max_mb=0,cache=True,packs=[],ignore=[])
         self.track=None
         self.data={}
         self.fresh=[]
@@ -115,6 +116,7 @@ class Window:
 
         row=bar()
         ttk.Label(row,text='UNREAL  /  CHECK',font=('TkDefaultFont',16,'bold'),foreground=green).pack(side='left')
+        btn('Settings','Nastavení',lambda:desktop_tools.preferences(self))
         ttk.Checkbutton(row,text='Čeština',variable=self.cs,command=self.translate).pack(side='right')
         ttk.Label(row,textvariable=self.status,foreground=green).pack(side='right',padx=10)
         row=bar()
@@ -236,7 +238,7 @@ class Window:
             self.path.set(selected)
 
     def settings(self):
-        return [self.path.get().strip().strip('"'),self.version.get(),self.mode.get(),self.git.get()]
+        return [self.path.get().strip().strip('"'),self.version.get(),self.mode.get(),self.git.get(),self.options.copy()]
 
     def start(self):
         if self.busy:
@@ -255,7 +257,7 @@ class Window:
             try:
                 root=w.root_of(cfg[0])
                 stamps=snapshot(root)
-                result=uc.scan(cfg[0],cfg[2]!='C++',cfg[1],cfg[2]=='Clang + AST')
+                result=uc.scan(cfg[0],cfg[2]!='C++',cfg[1],cfg[2]=='Clang + AST',**cfg[4])
                 if cfg[3]:
                     paths=w.changed(root,'HEAD')
                     result=w.subset(result,[r for r in result['findings'] if w.location(r)[0] in paths])
