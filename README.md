@@ -1,14 +1,33 @@
-# unreal-check-without-engine
+# Unreal Check
 
 Check Unreal Engine 5 C++ projects for common reflection, replication and RPC mistakes before you start a full build. Run a quick offline scan in your browser or use Python 3.9+ for the full reflection checks. It needs no Unreal installation, project generation or Python packages.
 
-**[Download the latest source ZIP](https://github.com/dakratos123/unreal-check-without-engine/archive/refs/heads/main.zip)** · [Quick start](#quick-start) · [Examples](#examples) · [Known limitations](#known-limitations) · [MIT license](LICENSE)
+## Downloads
+
+| Edition | Start here |
+| --- | --- |
+| [Windows x64](https://github.com/dakratos123/unreal-check-without-engine/releases/latest/download/UnrealCheck-Windows-x64.zip) | Extract and open **UnrealCheck.exe**. No separate Python install. Unsigned executable. |
+| [Offline browser](https://github.com/dakratos123/unreal-check-without-engine/releases/latest/download/UnrealCheck-Browser.zip) | Extract and open **index.html** for quick header checks. |
+| [VS Code](https://github.com/dakratos123/unreal-check-without-engine/releases/latest/download/UnrealCheck.vsix) | Install from VSIX. Requires Python 3.9+. |
+| [Source, Linux, CLI and MCP](https://github.com/dakratos123/unreal-check-without-engine/releases/latest/download/UnrealCheck-Source.zip) | Extract outside the game and follow [Quick start](#quick-start). |
+
+[Release notes and checksums](https://github.com/dakratos123/unreal-check-without-engine/releases/latest) · [Český návod a MCP](ASSISTANT.md) · [Known limitations](#known-limitations) · [MIT license](LICENSE)
 
 Use this for quick feedback during development, code review or continuous integration. It reads your source files and prints findings to the terminal. A clean report still needs confirmation with UnrealHeaderTool and a real build.
 
+## Full project check and AI
+
+Choose **Full check** in the desktop app or run `python3 assistant_tools.py full tests/Fine`. The [Czech quick start and English reference](ASSISTANT.md) cover local MCP setup, the engine API index, prioritized error explanations, handoff generation, source snapshots and automatic rescans. MCP is an optional dependency. Use a separate checker folder outside the game.
+
+## Project tools
+
+[Open the guide](PROJECT_TOOLS.md) for the interactive dependency and impact map, Markdown documentation, AI context packs, replacement review, asset inventory, trusted engine builds, VS Code extension and custom rule packs.
+
+Try `python3 project_tools.py map tests/Fine --output map.html` and open the resulting file, or scan a project in the desktop app and choose **Tools**. The browser header checker remains a lightweight edition. All network downloads are opt-in.
+
 ## Review a project
 
-Open **Start.cmd** on Windows or run `python3 desktop.py`. The [Actions runs](https://github.com/dakratos123/unreal-check-without-engine/actions/workflows/tests.yml) also provide a Windows executable in **UnrealCheck-Windows** for successful builds. Extract the artifact before running. The source ZIP uses Python. Keep the entire tool directory together.
+Use the portable Windows download above. From source, open **Start.cmd** on Windows or run `python3 desktop.py`. The [Actions runs](https://github.com/dakratos123/unreal-check-without-engine/actions/workflows/tests.yml) also provide a Windows executable in **UnrealCheck-Windows** for successful builds. Extract the artifact before running. The source ZIP uses Python. Keep the entire tool directory together.
 
 1. Choose a project or folder. Leave **C++** selected for an offline rules scan. Select **Čeština** for Czech controls. Technical messages stay in English.
 2. Select **Scan**. Expand a file and pick a finding to see the source. Double-click to launch the selected editor. Its command (`code`, `rider` or `devenv`) must be available on PATH.
@@ -201,8 +220,8 @@ Replace the example path with the actual game checkout. Pin the tool to a review
 This ZIP contains source code. The GitHub Actions workflow runs tests on Linux and Windows. macOS verification is deferred. It also checks the offline browser interface and builds a Windows artifact after the Windows tests pass. For a local Windows build, run these commands from the extracted folder with Python 3.12 and Tkinter installed.
 
     py -3.12 -m venv .venv
-    .venv\Scripts\python.exe -m pip install pyinstaller
-    .venv\Scripts\python.exe -m PyInstaller --onefile --windowed --name UnrealCheck --add-data "ue_mock.h:." desktop.py
+    .venv\Scripts\python.exe -m pip install pyinstaller tkinterdnd2
+    .venv\Scripts\python.exe -m PyInstaller --collect-all tkinterdnd2 --onefile --windowed --name UnrealCheck --add-data "ue_mock.h:." desktop.py
 
 The result is dist/UnrealCheck.exe. The basic packaged scan bundles Python. Experimental type checking still needs a local clang++ installation.
 

@@ -9,6 +9,7 @@ Exit code 1 when there is an error. Exit code 2 for incomplete checks. Warnings 
 import html, json, os
 from analysis_rules import analyze
 import ast_checks
+import scan_options
 import ue_review as workflow
 from collections import defaultdict
 import argparse, re, shutil, subprocess, sys, tempfile
@@ -68,7 +69,7 @@ def walk(root):
 
 
 class Project:
-    def __init__(self, root):
+    def __init__(self, root, workers=0, max_mb=0, cache=True):
         self.root = Path(root).resolve()
         if self.root.is_file() and self.root.suffix.lower() in ('.uproject', '.uplugin'):
             self.root = self.root.parent
@@ -79,9 +80,9 @@ class Project:
         self.files = {}
         for module in self.modules:
             for f in walk(module):
-                if f.suffix in SOURCES and f.is_file():
+                if f.suffix in SOURCES and f.is_file() and not f.is_symlink():
                     self.owner[f] = module
-                    self.files[f] = strip_comments(f.read_text(encoding='utf-8-sig', errors='replace'))
+        self.files = scan_options.read_sources(self.owner,strip_comments,workers,max_mb,cache)
         self.problems = []
         self.generated = {}      # file -> [(position of GENERATED_BODY, what UHT would put there)]
 
@@ -282,9 +283,9 @@ class Project:
                     raise RuntimeError(f'Clang failed on {file} ({result.returncode}): {result.stderr[:600]}')
 
 
-def scan(path, types=False, version="auto", ast=False):
+def scan(path, types=False, version="auto", ast=False, *, workers=0, max_mb=0, cache=True, packs=(), ignore=()):
     types = types or ast
-    project = Project(path)
+    project = Project(path,workers,max_mb,cache)
     if not project.modules:
         raise ValueError('No *.Build.cs found. Select a C++ project or plugin containing module sources.')
     if not project.files:
@@ -298,6 +299,7 @@ def scan(path, types=False, version="auto", ast=False):
         if not any(f.suffix == '.cpp' for f in project.files):
             raise ValueError('Type check requires at least one .cpp file.')
         project.types(clang, ast)
+    scan_options.custom(project,packs,ignore)
     errors = sum(level == 'error' for level, _, _ in project.problems)
     return dict(ast=ast, version=version, modules=len(project.modules), files=len(project.files), types=types,
                 errors=errors, warnings=len(project.problems)-errors,
@@ -324,6 +326,12 @@ def render(report, fmt='text', hide=False):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('project', help='directory, .uproject or .uplugin')
+    p.add_argument('--ram-mb',type=int,help='optional process memory limit on Windows or Linux')
+    p.add_argument('--workers', type=int, default=0, help='source reader threads, 0 = automatic')
+    p.add_argument('--max-source-mb',type=int,default=0,help='stop before loading larger C++ source sets')
+    p.add_argument('--no-cache',action='store_true')
+    p.add_argument('--rules',action='append',default=[],type=Path,help='load a JSON rule pack')
+    p.add_argument('--ignore',action='append',default=[],help='suppress tagged advisory code')
     p.add_argument('--ast', action='store_true', help='inspect Clang Tick ASTs (implies --types)')
     p.add_argument('--ue', default='auto', help='auto or 5.x')
     p.add_argument('--types', action='store_true', help='also check the types, requires clang++')
@@ -339,13 +347,18 @@ def main():
     edits.add_argument('--undo',action='store_true',help='restore last generated header edit batch')
     a = p.parse_args()
     try:
+        if a.ram_mb is not None:
+            if a.fix or a.undo:
+                raise ValueError("Use --ram-mb for read-only checks only")
+            scan_options.limit_memory(a.ram_mb)
         root = workflow.root_of(a.project)
         if a.undo:
             workflow.undo(root)
             print('Restored last batch.')
             return 0
         def collect():
-            report = scan(a.project, a.types, a.ue, a.ast)
+            report = scan(a.project, a.types, a.ue, a.ast, workers=a.workers, max_mb=a.max_source_mb,
+                          cache=not a.no_cache, packs=a.rules, ignore=a.ignore)
             if a.changed:
                 paths=workflow.changed(root,a.changed)
                 report=workflow.subset(report,[r for r in report['findings'] if workflow.location(r)[0] in paths])
@@ -376,6 +389,9 @@ def main():
         else:
             print(output)
         return int(bool(report['errors']))
+    except MemoryError:
+        print('Check incomplete: memory limit reached',file=sys.stderr)
+        return 2
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         print(f'Check incomplete: {exc}', file=sys.stderr)
         return 2

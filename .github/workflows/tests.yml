@@ -31,13 +31,14 @@ jobs:
           Join-Path $env:ProgramFiles 'LLVM\bin' | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       - run: clang++ --version
       - run: python tests/test_all.py
+      - run: python unreal_check.py tests/Fine --ram-mb 1024 --workers 1
       - run: python -m unittest discover -s tests -p "test_extended*.py"
       - if: runner.os == 'Linux'
         run: xvfb-run -a python tests/gui_smoke.py
       - if: runner.os == 'Windows'
         run: |
-          python -m pip install pyinstaller
-          python -m PyInstaller --onefile --windowed --name UnrealCheck --add-data "ue_mock.h:." desktop.py
+          python -m pip install pyinstaller tkinterdnd2
+          python -m PyInstaller --collect-all tkinterdnd2 --onefile --windowed --name UnrealCheck --add-data "ue_mock.h:." desktop.py
       - name: Launch packaged app and scan clean project
         if: runner.os == 'Windows'
         shell: pwsh
@@ -61,3 +62,85 @@ jobs:
       - run: python -m pip install playwright
       - run: python -m playwright install chromium --only-shell
       - run: python tests/browser_smoke.py
+  vscode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Validate editor diagnostics and package VSIX
+        run: |
+          python3 unreal_check.py tests/Broken --format json --output /tmp/broken.json || test "$?" -eq 1
+          node tests/vscode_test.js < /tmp/broken.json
+          mkdir integrations/vscode/checker
+          cp unreal_check.py ue_review.py analysis_rules.py symbol_checks.py scan_options.py ast_checks.py integrations/vscode/checker/
+          cp LICENSE integrations/vscode/
+          cd integrations/vscode
+          python3 checker/unreal_check.py ../../tests/Fine
+          npx --yes @vscode/vsce@3 package --no-dependencies --out UnrealCheck.vsix
+      - uses: actions/upload-artifact@v7
+        with:
+          name: UnrealCheck-VSCode
+          path: integrations/vscode/UnrealCheck.vsix
+          if-no-files-found: error
+  mcp:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-mcp.txt
+      - run: python tests/mcp_stdio.py
+
+      - name: Exercise Windows setup with a path containing spaces
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          mkdir "Game Test"
+          call Configure-MCP.cmd "Game Test" <NUL >setup-output.txt
+          if errorlevel 1 (type setup-output.txt & exit /b 1)
+          findstr /C:"unreal-check" setup-output.txt
+          findstr /C:"Game Test" setup-output.txt
+
+  release:
+    name: Publish v0.1.0
+    needs: [test, browser, vscode, mcp]
+    if: github.event_name == 'push' && github.repository == 'dakratos123/unreal-check-without-engine' && github.ref == 'refs/heads/main' && github.event.before == '5a797568a71f18d027bd8ef689d09b84de3c2f60'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Package tested binaries, offline browser and source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir windows public
+          gh run download "$GITHUB_RUN_ID" -n UnrealCheck-Windows -D windows
+          gh run download "$GITHUB_RUN_ID" -n UnrealCheck-VSCode -D public
+          test -s windows/UnrealCheck.exe
+          test -s public/UnrealCheck.vsix
+          cp LICENSE README.md ASSISTANT.md PROJECT_TOOLS.md windows/
+          zip -qj public/UnrealCheck-Windows-x64.zip windows/*
+          zip -qj public/UnrealCheck-Browser.zip index.html LICENSE
+          git archive --prefix=UnrealCheck-Source/ --format=zip -o public/UnrealCheck-Source.zip HEAD
+          cd public
+          for archive in *.zip *.vsix; do unzip -tq "$archive"; done
+          sha256sum *.zip *.vsix > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+      - name: Publish the tested main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v0.1.0 public/* --target "$GITHUB_SHA" --title "Unreal Check v0.1.0" --notes-file RELEASE.md

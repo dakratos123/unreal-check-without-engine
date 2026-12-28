@@ -1,0 +1,10 @@
+{
+  "rules": [
+    {
+      "id": "DEBUG-PAUSE",
+      "glob": "*.cpp",
+      "contains": "FPlatformProcess::Sleep(",
+      "message": "Check for debug pauses on the game thread."
+    }
+  ]
+}

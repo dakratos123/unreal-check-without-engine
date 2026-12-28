@@ -38,3 +38,21 @@ with sync_playwright() as pw:
         page.close()
         print("Offline browser checks passed at", width)
     browser.close()
+
+import tempfile
+import sys
+sys.path.insert(0,str(root))
+import project_insights as pi
+with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+    path=Path(tmp)/'map.html'
+    path.write_text(pi.graph(pi.index(root/'tests/Fine')),encoding='utf8')
+    browser=pw.chromium.launch()
+    page=browser.new_page(offline=True)
+    page.goto(path.as_uri())
+    page.click('#list button:has-text("Door.h")')
+    assert 'Door.cpp' in page.inner_text('#impact')
+    page.select_option('#mode','Methods')
+    page.fill('#query','Slam')
+    page.click('#list button')
+    assert 'ADoor::Slam' in page.inner_text('#title')
+    browser.close()

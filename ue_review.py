@@ -25,7 +25,7 @@ def source(root, name):
     root = Path(root).resolve()
     f = root/name
     if f.resolve() != f.absolute() or not f.resolve().is_relative_to(root) or f.suffix not in (
-            '.h','.hpp','.inl','.cpp','.cs','.uproject','.uplugin'):
+            '.h','.hpp','.inl','.cpp','.cs','.uproject','.uplugin','.ini','.usf','.ush'):
         raise ValueError(f'Outside project or unsupported file: {name}')
     return f
 

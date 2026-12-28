@@ -12,6 +12,13 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
+import desktop_tools
+import desktop_suite
+import portable_updates
+try:
+    from tkinterdnd2 import TkinterDnD, DND_FILES
+except ImportError:
+    TkinterDnD=None
 import unreal_check as uc
 import ue_review as w
 
@@ -65,6 +72,7 @@ class Window:
         self.ide=tk.StringVar(value='VS Code')
         self.filter=tk.StringVar(value='All')
         self.status=tk.StringVar(value='UE5   /   C++')
+        self.options=dict(workers=0,max_mb=0,cache=True,packs=[],ignore=[])
         self.track=None
         self.data={}
         self.fresh=[]
@@ -109,15 +117,30 @@ class Window:
 
         row=bar()
         ttk.Label(row,text='UNREAL  /  CHECK',font=('TkDefaultFont',16,'bold'),foreground=green).pack(side='left')
+        btn('Settings','Nastavení',lambda:desktop_tools.preferences(self))
         ttk.Checkbutton(row,text='Čeština',variable=self.cs,command=self.translate).pack(side='right')
         ttk.Label(row,textvariable=self.status,foreground=green).pack(side='right',padx=10)
         row=bar()
-        entry=ttk.Entry(row,textvariable=self.path)
+        recent=Path.home()/'.unreal-check'/'recent.json'
+        try:
+            paths=json.loads(recent.read_text(encoding='utf8'))
+        except (OSError,ValueError):
+            paths=[]
+        self.recent=recent
+        self.entry=entry=ttk.Combobox(row,textvariable=self.path,values=paths)
         entry.pack(side='left',fill='x',expand=True)
         entry.bind('<Return>',lambda e:self.safe(self.start))
+        if hasattr(entry,'drop_target_register') and hasattr(win,'TkdndVersion'):
+            entry.drop_target_register(DND_FILES)
+            def drop(event):
+                paths=win.tk.splitlist(event.data)
+                if len(paths)==1:
+                    self.path.set(paths[0])
+            entry.dnd_bind('<<Drop>>',drop)
         btn('Project','Projekt',lambda:self.choose(False))
         btn('Folder','Složka',lambda:self.choose(True))
         self.run=btn('Scan','Spustit',self.start,True)
+        btn('Full check','Plná kontrola',lambda:desktop_suite.panel(self,True))
         row=bar()
         ttk.Label(row,text='UE').pack(side='left')
         combo(self.version,['auto']+['5.'+str(i) for i in range(8)],6,True)
@@ -154,10 +177,41 @@ class Window:
         btn('Fix','Opravit',lambda:self.fix(False))
         btn('Fix All Safe Issues','Opravit bezpečné',lambda:self.fix(True))
         btn('Undo','Vrátit',self.undo)
+        btn('Tools','Nástroje',lambda:desktop_tools.panel(self))
         add(ttk.Label(bar(),foreground='#9fb4ca'),'Use Clang only on trusted projects. Copy for AI stays on your clipboard.',
             'Clang používej jen u důvěryhodných projektů. Text pro AI zůstane ve schránce.')
+        self.update_flag=Path.home()/'.unreal-check'/'updates-enabled'
+        self.updates=tk.BooleanVar(value=self.update_flag.is_file())
+        self.update_result=Queue()
+        update_box=ttk.Checkbutton(top,variable=self.updates,command=lambda:self.safe(self.toggle_updates))
+        self.labels.append((update_box,'Download source updates from GitHub on startup','Stahovat aktualizace zdrojů z GitHubu při spuštění'))
+        update_box.pack(anchor='w')
         self.translate()
+        if self.updates.get() and '--self-test' not in sys.argv:
+            self.toggle_updates()
         win.after(150,self.poll)
+
+    def toggle_updates(self):
+        if not self.updates.get():
+            self.update_flag.unlink(missing_ok=True)
+            return
+        self.update_flag.parent.mkdir(parents=True,exist_ok=True)
+        self.update_flag.touch()
+        def work():
+            try:
+                self.update_result.put(portable_updates.stage(self.update_flag.parent/'updates'))
+            except Exception as exc:
+                self.update_result.put(exc)
+        def done():
+            try:
+                result=self.update_result.get_nowait()
+            except Empty:
+                self.win.after(250,done)
+                return
+            if self.updates.get():
+                self.show(self.tr('Source update (extract separately)','Aktualizace zdrojů (rozbal samostatně)')+'\n'+str(result))
+        Thread(target=work,daemon=True).start()
+        self.win.after(250,done)
 
     def tr(self,en,cz):
         return cz if self.cs.get() else en
@@ -186,7 +240,7 @@ class Window:
             self.path.set(selected)
 
     def settings(self):
-        return [self.path.get().strip().strip('"'),self.version.get(),self.mode.get(),self.git.get()]
+        return [self.path.get().strip().strip('"'),self.version.get(),self.mode.get(),self.git.get(),self.options.copy()]
 
     def start(self):
         if self.busy:
@@ -205,7 +259,7 @@ class Window:
             try:
                 root=w.root_of(cfg[0])
                 stamps=snapshot(root)
-                result=uc.scan(cfg[0],cfg[2]!='C++',cfg[1],cfg[2]=='Clang + AST')
+                result=uc.scan(cfg[0],cfg[2]!='C++',cfg[1],cfg[2]=='Clang + AST',**cfg[4])
                 if cfg[3]:
                     paths=w.changed(root,'HEAD')
                     result=w.subset(result,[r for r in result['findings'] if w.location(r)[0] in paths])
@@ -231,6 +285,9 @@ class Window:
                 else:
                     self.cfg,self.root,self.track,self.report,self.saved,previous=value
                     self.fresh,self.resolved=w.compare(self.report,previous) if previous else ([],0)
+                    paths=[self.cfg[0]]+[p for p in self.entry['values'] if p!=self.cfg[0]][:7]
+                    self.entry.configure(values=paths)
+                    self.recent.write_text(json.dumps(paths),encoding='utf8')
                     self.summary()
                     self.populate()
         except Empty:
@@ -363,7 +420,10 @@ class Window:
 
 
 def main():
-    win=tk.Tk()
+    if TkinterDnD:
+        win=TkinterDnD.Tk()
+    else:
+        win=tk.Tk()
     if sys.argv[1:2]==['--self-test']:
         win.withdraw()
         Window(win)

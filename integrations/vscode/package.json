@@ -1,0 +1,24 @@
+{
+  "name": "unreal-check-offline",
+  "displayName": "Unreal Check Offline",
+  "description": "Review UE5 C++ projects with local Python and display findings in Problems.",
+  "publisher": "dakratos123",
+  "version": "0.1.0",
+  "license": "MIT",
+  "repository": {"type":"git","url":"https://github.com/dakratos123/unreal-check-without-engine.git"},
+  "engines": {"vscode": "^1.85.0"},
+  "categories": ["Linters"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:cpp"],
+  "capabilities": {"untrustedWorkspaces":{"supported":false}},
+  "contributes": {
+    "commands": [{"command":"unrealCheck.scan","title":"Unreal Check: Scan Project"}],
+    "configuration": {
+      "title": "Unreal Check",
+      "properties":{
+        "unrealCheck.python":{"type":"string","scope":"machine","default":"","description":"Python 3.9+ executable. Defaults to python on Windows or python3 elsewhere."},
+        "unrealCheck.onSave":{"type":"boolean","default":false,"description":"Rescan C++ files on save."}
+      }
+    }
+  }
+}

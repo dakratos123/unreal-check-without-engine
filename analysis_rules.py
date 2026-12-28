@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from pathlib import Path
 import json
+import symbol_checks
 import re
 from graphlib import TopologicalSorter, CycleError
 
@@ -201,4 +202,5 @@ def analyze(p, version, api):
                     client = 'Client' in rpcs.get(name.removesuffix('_Implementation'),'')
                     if client or (tick and 'HasAuthority' not in code):
                         warn(f,m.start(),'SYNC',f'{field}: verify authority and client prediction before changing replicated state.')
+    symbol_checks.check(classes, definitions, masked, signature, api, warn)
     return version or 'unknown'
