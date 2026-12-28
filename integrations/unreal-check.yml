@@ -1,0 +1,24 @@
+name: Unreal Check
+on: [push, pull_request]
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: game
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: dakratos123/unreal-check-without-engine
+          path: checker
+          persist-credentials: false
+      - run: python3 checker/unreal_check.py game --format sarif --output results.sarif
+      - uses: github/codeql-action/upload-sarif@v4
+        if: always() && hashFiles('results.sarif') != ''
+        with:
+          checkout_path: game
+          sarif_file: results.sarif

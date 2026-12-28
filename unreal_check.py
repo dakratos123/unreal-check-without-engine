@@ -9,6 +9,7 @@ Exit code 1 when there is an error. Exit code 2 for incomplete checks. Warnings 
 import html, json, os
 from analysis_rules import analyze
 import ast_checks
+import workflow
 from collections import defaultdict
 import argparse, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -305,6 +306,8 @@ def scan(path, types=False, version="auto", ast=False):
 
 def render(report, fmt='text', hide=False):
     rows = [r for r in report['findings'] if not hide or r['level']=='error']
+    if fmt == 'sarif':
+        return workflow.sarif(rows)
     if fmt == 'json':
         return json.dumps(dict(report, findings=rows), indent=2, ensure_ascii=False)
     summary = '{modules} modules, {files} files, {errors} errors, {warnings} warnings.'.format(**report)
@@ -325,15 +328,55 @@ def main():
     p.add_argument('--ue', default='auto', help='auto or 5.x')
     p.add_argument('--types', action='store_true', help='also check the types, requires clang++')
     p.add_argument('--no-warnings', action='store_true')
-    p.add_argument('--format', choices=['text','json','html'], default='text')
+    p.add_argument('--format', choices=['text','json','html','sarif','ai'], default='text')
+    p.add_argument('--changed', metavar='REF', help='report changed and untracked paths relative to REF')
+    p.add_argument('--baseline', type=Path, help='only findings absent from this JSON report')
+    p.add_argument('--output', type=Path)
+    p.add_argument('--sarif-prefix',default='',help='repository-relative directory with trailing slash')
+    edits = p.add_mutually_exclusive_group()
+    edits.add_argument('--preview',action='store_true')
+    edits.add_argument('--fix',action='store_true',help='apply eligible generated header edits with backups')
+    edits.add_argument('--undo',action='store_true',help='restore last generated header edit batch')
     a = p.parse_args()
     try:
-        report = scan(a.project, a.types, a.ue, a.ast)
+        root = workflow.root_of(a.project)
+        if a.undo:
+            workflow.undo(root)
+            print('Restored last batch.')
+            return 0
+        def collect():
+            report = scan(a.project, a.types, a.ue, a.ast)
+            if a.changed:
+                paths=workflow.changed(root,a.changed)
+                report=workflow.subset(report,[r for r in report['findings'] if workflow.location(r)[0] in paths])
+            if a.baseline:
+                previous=json.loads(a.baseline.read_text(encoding='utf-8-sig'))
+                report=workflow.subset(report,workflow.compare(report,previous)[0])
+            return report
+        report=collect()
+        if a.preview or a.fix:
+            plans=[plan for row in report['findings'] if (plan:=workflow.propose(root,row))]
+            if a.preview:
+                print(workflow.preview(plans) or 'No eligible edits.')
+                return int(bool(report['errors']))
+            if plans:
+                print('Backup:',workflow.apply(root,plans),file=sys.stderr)
+                report=collect()
         if a.format != 'text' and hasattr(sys.stdout, 'reconfigure'):
             sys.stdout.reconfigure(encoding='utf-8')
-        print(render(report, a.format, a.no_warnings))
+        rows=[r for r in report['findings'] if not a.no_warnings or r['level']=='error']
+        if a.format=='ai':
+            output=workflow.prompt(root,report,rows)
+        elif a.format=='sarif':
+            output=workflow.sarif(rows,a.sarif_prefix)
+        else:
+            output=render(report,a.format,a.no_warnings)
+        if a.output:
+            a.output.write_text(output+'\n',encoding='utf-8')
+        else:
+            print(output)
         return int(bool(report['errors']))
-    except (OSError, RuntimeError, ValueError) as exc:
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         print(f'Check incomplete: {exc}', file=sys.stderr)
         return 2
 
