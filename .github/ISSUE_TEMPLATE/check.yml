@@ -1,0 +1,28 @@
+name: Report a missed issue or false positive
+description: Help improve a UE5 check with a small, shareable example.
+title: "[Check] "
+body:
+  - type: markdown
+    attributes:
+      value: This is public. Remove private code, local paths, tokens and project names. A fictional example is enough.
+  - type: input
+    id: version
+    attributes:
+      label: Checker version, edition and Unreal version
+      placeholder: v0.2.0, Windows desktop, UE 5.6
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Minimal example or steps
+      description: Include filenames when a rule spans more than one file.
+    validations:
+      required: true
+  - type: textarea
+    id: difference
+    attributes:
+      label: What happened and what did you expect?
+      description: Include the exact finding and, if available, what UnrealHeaderTool or the compiler reported.
+    validations:
+      required: true
