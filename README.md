@@ -6,6 +6,8 @@
 
 **Catch UE5 C++ mistakes before a full build.** Find misplaced `.generated.h` includes, invalid RPC declarations and missing replication registrations. Run the basic checks locally, even on a machine without Unreal Engine.
 
+**[Try the four-case Door test](docs/door-demo.md)** · See which RPC and replication mistakes the CLI catches, compare the preview with the earlier build, and reproduce the results without UE5.
+
 **[Download for Windows x64](https://github.com/dakratos123/unreal-check-without-engine/releases/latest/download/UnrealCheck-Windows-x64.zip)** · **[Try the offline browser edition](https://github.com/dakratos123/unreal-check-without-engine/releases/latest/download/UnrealCheck-Browser.zip)** · [All editions](#downloads)
 
 - **Windows** — Extract the ZIP and open **UnrealCheck.exe**. Choose **Game tools** for examples. The portable app is unsigned.
