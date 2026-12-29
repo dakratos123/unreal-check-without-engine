@@ -105,7 +105,10 @@ def propose(root,row):
         return
     f=source(root,name)
     before=f.read_bytes()
-    text=before.decode('utf-8-sig')
+    try:
+        text=before.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        return      # Leave files in another encoding to their author.
     lines=text.splitlines(keepends=True)
     # Only an uninterrupted block of ordinary includes before the first declaration.
     indexes=[i for i,l in enumerate(lines) if re.match(r'^\s*#\s*include\b',l)]

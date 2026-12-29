@@ -18,6 +18,8 @@ STRINGS = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'')
 
 def signature(params, const, arguments):
     types = []
+    # Commas inside UPARAM(ref) or a default such as FVector(1,1,1) do not separate parameters.
+    params = re.sub(r'\([^()]*\)', '()', re.sub(r'\bUPARAM\s*\([^()]*\)', '', params))
     for arg in arguments(params):
         if arg == 'void':
             continue
@@ -25,6 +27,12 @@ def signature(params, const, arguments):
         match = re.match(r'(.+?[\s*&])(\w+)$', arg)
         if match and match[1].strip() not in ('const','unsigned','signed','struct','class','long'):
             arg = match[1]
+        # The header may say m0::Page or class UAnim* where the .cpp says Page or UAnim*.
+        arg = re.sub(r'\b(?:class|struct|enum)\s+|\b\w+\s*::\s*', '', arg).strip()
+        # A const on the parameter itself is not part of the function type.
+        if '*' not in arg and '&' not in arg:
+            arg = re.sub(r'^const\s+|\s+const$', '', arg)
+        arg = re.sub(r'\*\s*const$', '*', arg)
         types.append(re.sub(r'\s+', '', arg))
     return tuple(types), bool(const)
 
@@ -157,7 +165,7 @@ def analyze(p, version, api):
                     warn(header,base+m.start(1)+fn.start(1),'UNUSED',f'No other references to private {name} found. Check external callers.')
         for f,m,code in definitions[cls]:
             name = m[2]
-            declared = list(re.finditer(r'\b'+name+r'\s*\(([^(){};]*)\)\s*(const\b)?\s*(?:override\s*)?(?:final\s*)?;',body))
+            declared = list(re.finditer(r'\b'+name+r'\s*\(((?:[^(){};]|\([^(){};]*\))*)\)\s*(const\b)?\s*(?:override\s*)?(?:final\s*)?;',body))
             if declared and signature(m[3],m[4],api.arguments) not in [signature(x[1],x[2],api.arguments) for x in declared]:
                 warn(f,m.start(),'SIGNATURE',f'{cls}::{name}: compare parameter types and const with {header.name}')
             if declared and name!=cls:

@@ -146,7 +146,7 @@ class Window:
         btn('Full check','Plná kontrola',lambda:desktop_suite.panel(self,True))
         row=bar()
         ttk.Label(row,text='UE').pack(side='left')
-        combo(self.version,['auto']+['5.'+str(i) for i in range(8)],6,True)
+        combo(self.version,['auto']+['5.'+str(i) for i in range(10)],6,True)
         combo(self.mode,['C++','Clang','Clang + AST'],12)
         add(ttk.Checkbutton(row,variable=self.git),'Git changes','Změny Git')
         add(ttk.Checkbutton(row,variable=self.watch),'Scan on save','Po uložení')

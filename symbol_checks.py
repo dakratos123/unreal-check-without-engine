@@ -8,6 +8,12 @@ DECL = re.compile(r'(?:^|(?<=[;}:\n]))\s*(?:(?:virtual|static|explicit|inline|FO
 CALL = re.compile(r'(?<![.>:])\b(\w+)\s*\(')
 
 
+def conditional(text,pos):
+    """Inside #if, where another branch may hold the second body."""
+    marks=re.findall(r'^[ \t]*#[ \t]*(if|endif)',text[:pos],re.M)
+    return marks.count('if')>marks.count('endif')
+
+
 def check(classes,definitions,masked,signature,api,warn):
     for cls,(header,base,body,parent) in classes.items():
         methods=definitions.get(cls,[])
@@ -17,7 +23,7 @@ def check(classes,definitions,masked,signature,api,warn):
         combined='\n'.join([body]+[code for _,_,code in methods])
         for file,m,code in methods:
             key=(m[2],signature(m[3],m[4],api.arguments))
-            if key in defined and file.suffix=='.cpp' and 'inline' not in masked[file][:m.start()].split('\n')[-1]:
+            if key in defined and file.suffix=='.cpp' and not conditional(masked[file],m.start()) and 'inline' not in masked[file][:m.start()].split('\n')[-1]:
                 warn(file,m.start(),'LINK-DUP',f'{cls}::{m[2]} also defined in {defined[key].name}. Check target guards and duplicate symbols.')
             defined[key]=file
             called.update(CALL.findall(code))

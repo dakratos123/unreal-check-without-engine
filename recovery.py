@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import uuid
@@ -189,10 +190,10 @@ def quarantine(root,selected):
         for rel in sorted(set(selected)):
             dest=folder/rel
             dest.parent.mkdir(parents=True,exist_ok=True)
-            (root/rel).rename(dest)
+            shutil.move(root/rel,dest)      # the game may be on another drive
             moved.append(rel)
     except Exception:
         for rel in reversed(moved):
-            (folder/rel).rename(root/rel)
+            shutil.move(folder/rel,root/rel)
         raise
     return folder

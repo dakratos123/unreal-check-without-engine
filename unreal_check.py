@@ -245,7 +245,7 @@ class Project:
             for file, stripped in self.files.items():
                 target = paths[file]
                 target.parent.mkdir(parents=True, exist_ok=True)
-                text = file.read_text(encoding='utf-8-sig', errors='replace')
+                text = scan_options.read_text(file)
                 edits = list(self.generated.get(file, ()))
                 for inc in include.finditer(stripped):
                     name = inc[1].replace('\\', '/')

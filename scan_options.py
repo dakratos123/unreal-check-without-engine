@@ -13,13 +13,20 @@ def cached(text,strip):
     return strip(text)
 
 
+def read_text(path):
+    """UTF-8 or UTF-16 with a byte order mark, as Visual Studio may save it."""
+    raw=path.read_bytes()
+    encoding='utf-16' if raw[:2] in (b'\xff\xfe',b'\xfe\xff') else 'utf-8-sig'
+    return raw.decode(encoding,'replace').replace('\r\n','\n').replace('\r','\n')
+
+
 def read_sources(paths,strip,workers,max_mb,cache):
     if not 0<=workers<=32 or max_mb<0:
         raise ValueError('Workers must be 0 to 32 and source limit must be non-negative')
     if max_mb and sum(p.stat().st_size for p in paths)>max_mb*1024**2:
         raise ValueError('Source budget exceeded. Select a smaller module or raise --max-source-mb.')
     def read(path):
-        text=path.read_text(encoding='utf-8-sig',errors='replace')
+        text=read_text(path)
         return cached(text,strip) if cache and len(text)<=32768 else strip(text)
     count=workers or min(8,os.cpu_count() or 1)
     if count==1 or len(paths)<8:

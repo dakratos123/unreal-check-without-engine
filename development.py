@@ -101,6 +101,9 @@ def profile(path,baseline=None):
         fields={k:next((names[x] for x in options if x in names),None) for k,options in aliases.items()}
         fields.update({n:n for n in names.values() if n.startswith('Fn:')})
         for row in data:
+            # Unreal repeats the header at the end and adds a line of [metadata].
+            if any(v and v==k for k,v in row.items() if k) or str(next(iter(row.values()),'')).startswith('['):
+                break
             values={}
             for key,field in fields.items():
                 if field and row.get(field):
