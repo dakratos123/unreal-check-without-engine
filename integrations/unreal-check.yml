@@ -1,24 +1,25 @@
 name: Unreal Check
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
-  security-events: write
 jobs:
   scan:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
-          path: game
           persist-credentials: false
-      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
-          repository: dakratos123/unreal-check-without-engine
-          path: checker
-          persist-credentials: false
-      - run: python3 checker/unreal_check.py game --format sarif --output results.sarif
-      - uses: github/codeql-action/upload-sarif@v4
-        if: always() && hashFiles('results.sarif') != ''
+          python-version: '3.12'
+      - uses: dakratos123/unreal-check-without-engine@main
+        id: preflight
         with:
-          checkout_path: game
-          sarif_file: results.sarif
+          project: '.'
+          warnings-as-errors: 'false'
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.preflight.outputs.report != ''
+        with:
+          name: UnrealCheck-SARIF
+          path: ${{ steps.preflight.outputs.report }}
+          retention-days: 7

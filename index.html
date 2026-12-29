@@ -14,6 +14,14 @@ button.primary{background:#8ce4cb;color:#102825;border-color:transparent}button:
 section{margin:24px 0;padding:clamp(14px,3vw,26px);border:1px solid #334655;background:#182530;border-radius:14px}
 summary{cursor:pointer;color:#abdbff}details{margin-top:20px}textarea,input[type=text]{font:15px monospace;background:#0c141d;color:#eef6ff;border:1px solid #526779;border-radius:6px;padding:10px;width:100%;margin:7px 0}
 #status{font-weight:650;overflow-wrap:anywhere;flex:1;min-width:170px}pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;color:#ffd9a8;max-height:55vh;overflow:auto}pre:empty{display:none}progress{width:100%;accent-color:#8ce4cb}
+#results{border-top:3px solid #8ce4cb}
+#results[data-state="review"]{border-top-color:#ffbe72}
+#results[data-state="review"] #status{color:#ffd9a8}
+#filters{margin-top:16px;display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px}
+#filters[hidden]{display:none}
+#output{font-size:14px;line-height:1.85;background:#101b25;border-radius:8px;padding:12px}
+#fixPreview{border-left:3px solid #8ce4cb;padding:0 12px;color:#c5f8ee}
+:focus-visible{outline:2px solid #8ce4cb;outline-offset:3px}
 </style></head>
 <body><main>
 <header><strong>Unreal Check</strong><small>● Offline &nbsp; / &nbsp; Browser edition</small><button id="lang">Čeština</button></header>
@@ -29,12 +37,15 @@ summary{cursor:pointer;color:#abdbff}details{margin-top:20px}textarea,input[type
 <details id="paste"><summary>Paste C++ code</summary>
 <label>Header filename<input type="text" id="filename" value="Example.h"></label>
 <label>Header contents<textarea rows="7" id="code" spellcheck="false"></textarea></label>
-<button id="check" class="primary">Check header</button></details>
+<button id="check" class="primary">Check header</button>
+<div id="repair" hidden><pre id="fixPreview"></pre><button id="apply">Apply to pasted code and recheck</button></div>
+</details>
 </section>
-<section>
+<section id="results">
 <div class="row"><div id="status" role="status">Ready for .h and .hpp files</div>
 <button id="ai" hidden>Copy for AI</button><button id="stop" hidden>Stop</button><button id="save" hidden>Save report</button></div>
-<textarea aria-label="AI" id="fallback" hidden readonly rows="6"></textarea><progress id="progress" hidden></progress><pre id="output"></pre>
+<textarea aria-label="AI" id="fallback" hidden readonly rows="6"></textarea><progress id="progress" hidden></progress><div id="filters" hidden><input type="text" id="query" placeholder="Filter by file or message" aria-label="Filter by file or message"><small id="hits" aria-live="polite"></small></div>
+<pre id="output"></pre>
 </section>
 <p>This lightweight scan checks generated includes, class and struct bodies, and common RPC declaration errors. It cannot verify implementations, replication across files or C++ types. Use the Python edition for deeper checks.</p>
 <p>Scans one header at a time. Files above 4 MiB and generated or third-party folders are skipped. A clean scan does not guarantee a successful build.</p>
@@ -48,6 +59,7 @@ const labels={
   'header small':'● Offline / Prohlížeč','h1':'Kontrola hlaviček UE5',
   'main > p:nth-of-type(1)':'Vyber složku Source, jednotlivé hlavičky nebo vlož kód. Soubory zůstávají na zařízení.',
   '#pickFolder':'Vybrat složku','#pickFiles':'Vybrat soubory','#demo':'Ukázka','summary':'Vložit C++',
+  '#apply':'Opravit vložený kód a zkontrolovat',
   '#check':'Zkontrolovat','#save':'Uložit výsledek','#stop':'Zastavit','#ai':'Kopírovat pro AI','#lang':'English',
   'main > p:nth-of-type(2)':'Rychlá kontrola hlaviček, těl tříd a deklarací RPC. Pro kontrolu implementací, replikace a typů použij Python.',
   'main > p:nth-of-type(3)':'Limit 4 MiB na hlavičku. Vygenerované složky a knihovny třetích stran přeskakuji. Úspěšná kontrola nezaručuje sestavení hry.'
@@ -62,6 +74,8 @@ byId('lang').onclick=()=>{
   }
   byId('filename').parentNode.firstChild.nodeValue=tr('Header filename','Název hlavičky');
   byId('code').parentNode.firstChild.nodeValue=tr('Header contents','Obsah hlavičky');
+  byId('query').placeholder=tr('Filter by file or message','Filtrovat podle souboru nebo zprávy');
+  byId('query').setAttribute('aria-label',byId('query').placeholder);
   if(!report)byId('status').textContent=tr('Ready for .h and .hpp files','Připraveno pro .h a .hpp');
 };
 byId('ai').onclick=async()=>{
@@ -94,12 +108,13 @@ function inspect(name,source,issue){
   const first=code.search(/^[ \t]*U(?:CLASS|STRUCT|INTERFACE|ENUM)\s*\(/m);
   if(first>=0){
     const header=name.split(/[\\/]/).pop().replace(/\.h(pp)?$/i,'')+'.generated.h';
-    let generated=-1,last=-1;
+    let generated=-1,last=-1,copies=0;
     for(const inc of clean.matchAll(/^[ \t]*#[ \t]*include[ \t]*["<]([^">\n]+)[">]/gm)){
       last=inc.index;
-      if(inc[1]===header)generated=last;
+      if(inc[1]===header){generated=last;copies++;}
     }
     if(generated<0)warn(first,'Missing #include "'+header+'"');
+    else if(copies>1&&!/^\s*#\s*(if|else|elif|endif)/m.test(code))warn(generated,'Duplicate generated include.');
     else if(generated!==last)warn(generated,'Move the generated include after all other includes.');
   }
   for(const decl of code.matchAll(/^[ \t]*U(?:CLASS|STRUCT)\s*\([^;{}]*?\)\s*(?:class|struct)\s+(?:\w+_API\s+)?(\w+)[^;{}]*\{/gm)){
@@ -110,11 +125,22 @@ function inspect(name,source,issue){
     if(!/\bGENERATED_(?:UCLASS_|USTRUCT_)?BODY\s*\(\s*\)/.test(code.slice(start,end-1)))
       warn(decl.index,decl[1]+': missing GENERATED_BODY().');
   }
+  const flags=spec=>new Set(spec.replace(/\([^()]*\)/g,'').toLowerCase().split(',').map(x=>x.trim()));
+  for(const prop of code.matchAll(/\bUPROPERTY\s*\(((?:[^()]|\([^()]*\))*)\)/g)){
+    const attrs=flags(prop[1]);
+    if(attrs.has('blueprintreadonly')&&attrs.has('blueprintreadwrite'))
+      warn(prop.index,'Choose either BlueprintReadOnly or BlueprintReadWrite.');
+    if([...attrs].filter(x=>/^(edit|visible)(anywhere|instanceonly|defaultsonly)$/.test(x)).length>1)
+      warn(prop.index,'Choose only one Edit or Visible property specifier.');
+  }
   for(const fn of code.matchAll(/\bUFUNCTION\s*\(((?:[^()]|\([^()]*\))*)\)\s*([^;{}()]+)\(/g)){
-    const spec=fn[1].replace(/\([^()]*\)/g,'');
-    if(!/\b(Server|Client|NetMulticast)\b/i.test(spec))continue;
+    const spec=flags(fn[1]);
+    const targets=['server','client','netmulticast'].filter(x=>spec.has(x));
+    if(!targets.length)continue;
     const label=fn[2].trim().split(/\s+/).pop();
-    if(!/\b(Reliable|Unreliable)\b/i.test(spec))warn(fn.index,label+': specify Reliable or Unreliable.');
+    if(targets.length>1)warn(fn.index,label+': choose a single RPC target.');
+    if(spec.has('reliable')&&spec.has('unreliable'))warn(fn.index,label+': conflicting RPC reliability.');
+    if(!spec.has('reliable')&&!spec.has('unreliable'))warn(fn.index,label+': specify Reliable or Unreliable.');
     if(!/\bvoid\s+\w+\s*$/.test(fn[2]))warn(fn.index,label+': RPCs must return void.');
   }
 }
@@ -128,7 +154,43 @@ function read(file){
 }
 let cancelled=false,report='';
 const buttons=['lang','pickFolder','pickFiles','demo','check'];
+let findings=[];
+function filterResults(){
+  const term=byId('query').value.trim().toLowerCase();
+  const shown=findings.filter(line=>line.toLowerCase().includes(term));
+  byId('hits').textContent=shown.length+' / '+findings.length;
+  byId('output').textContent=shown.join('\n');
+}
+byId('query').oninput=filterResults;
+function suggest(name,text){
+  if(!/^[a-zA-Z0-9_-]+\.h(pp)?$/i.test(name)||/\.generated\.h$/i.test(name)||
+     /^\s*#\s*(if|else|elif|endif)|\/\*|\\\r?\n/m.test(text))return;
+  const lines=text.split('\n'),header=name.replace(/\.h(pp)?$/i,'.generated.h');
+  const start=lines.findIndex(x=>/^\s*U(CLASS|STRUCT|INTERFACE|ENUM)\s*\(/.test(x));
+  if(start<0||lines.slice(start).some(x=>/^\s*#\s*include/.test(x)))return;
+  let last=-1,remove=[];
+  for(let i=0;i<start;i++){
+    const line=lines[i].trim();
+    if(!line||line==='#pragma once'||line.startsWith('//'))continue;
+    if(!/^#include\s+(?:"[^"]+"|<[^>]+>)$/.test(line))return;
+    if(line.includes('.generated.h')){
+      if(!line.endsWith('"'+header+'"'))return;
+      remove.push(i);
+    }
+    last=i;
+  }
+  if(last<0||(remove.length===1&&last===remove[0]))return;
+  const include='#include "'+header+'"';
+  const diff=remove.map(i=>'- '+(i+1)+'  '+lines[i]).concat('+ '+(last+2-remove.length)+'  '+include);
+  lines.splice(last+1,0,include);
+  for(const i of remove.reverse())lines.splice(i,1);
+  return {diff:diff.join('\n'),text:lines.join('\n')};
+}
+function resetRepair(){byId('repair').hidden=true;byId('apply').onclick=null;}
+byId('code').oninput=byId('filename').oninput=resetRepair;
 async function scan(list){
+  resetRepair();byId('filters').hidden=true;byId('query').value='';
+  byId('results').dataset.state='';
   let checked=0,skipped=0,total=0,notes=[],last=Date.now();
   cancelled=false;report='';context='';byId('ai').hidden=true;byId('fallback').hidden=true;
   const status=byId('status'),progress=byId('progress');
@@ -156,7 +218,9 @@ async function scan(list){
     const summary=cs?((cancelled?'Zastaveno. ':'')+'Hlavičky '+checked+' · Nálezy '+total+' · Přeskočeno '+skipped):(cancelled?'Stopped. ':'')+(checked||skipped?
       checked+' headers checked · '+total+' findings · '+skipped+' skipped':'No headers found. Select .h or .hpp files.');
     if(total>notes.length)notes.push('Showing the first 500 findings. Select a smaller folder for more detail.');
-    status.textContent=summary;byId('output').textContent=notes.join('\n');
+    status.textContent=summary;
+    byId('results').dataset.state=total||cancelled?'review':'done';
+    findings=notes;byId('filters').hidden=!total;filterResults();
     report='Unreal Check — browser header scan\n'+summary+'\n'+notes.join('\n');
     byId('save').hidden=!(checked||skipped);
   }finally{
@@ -173,10 +237,20 @@ for(const id of ['folder','files']){
 }
 byId('stop').onclick=()=>{cancelled=true;};
 byId('demo').onclick=()=>scan([new File(['UCLASS()\nclass ALamp : public AActor {\nUFUNCTION(Server) int32 Switch();\n};'],'Lamp.h')]);
-byId('check').onclick=()=>{
+byId('check').onclick=async()=>{
   const text=byId('code').value;
   if(!text.trim()){byId('code').focus();return;}
-  scan([new File([text],byId('filename').value.trim()||'Example.h')]);
+  const name=byId('filename').value.trim()||'Example.h',file=new File([text],name);
+  await scan([file]);
+  if(cancelled||file.size>limit||text!==byId('code').value||name!==(byId('filename').value.trim()||'Example.h'))return;
+  const fix=suggest(name,text);
+  if(!fix)return;
+  byId('fixPreview').textContent=fix.diff;
+  byId('repair').hidden=false;
+  byId('apply').onclick=()=>{
+    byId('code').value=fix.text;
+    byId('check').click();
+  };
 };
 byId('save').onclick=()=>{
   const url=URL.createObjectURL(new Blob([report],{type:'text/plain;charset=utf-8'}));

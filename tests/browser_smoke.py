@@ -20,6 +20,23 @@ with sync_playwright() as pw:
         picker.value.set_files(root/"tests/Broken")
         page.wait_for_selector("text=Move the generated include")
         page.click("summary")
+        duplicate='#include "Example.generated.h"\n#include "Example.generated.h"\nUCLASS()\nclass AExample { GENERATED_BODY() };'
+        page.fill("#code",duplicate)
+        page.click("#check")
+        page.wait_for_selector("#apply")
+        assert "Duplicate generated" in page.inner_text("#output")
+        page.fill("#query","no-match")
+        assert page.inner_text("#hits")=="0 / 1"
+        page.click("#apply")
+        page.wait_for_selector("text=0 findings")
+        assert page.input_value("#code").count("generated.h")==1
+        page.fill("#code",'#if DEBUG\n'+duplicate+'\n#endif')
+        page.click("#check")
+        page.wait_for_function("!document.querySelector('#check').disabled")
+        assert not page.is_visible("#apply")
+        page.fill("#code","UFUNCTION(Server, Client, Reliable, Unreliable) void Run();")
+        page.click("#check")
+        page.wait_for_selector("text=2 findings")
         page.fill("#code", '#include "Example.generated.h"\nUCLASS()\nclass AExample { GENERATED_BODY() };')
         page.click("#check")
         page.wait_for_selector("text=0 findings")

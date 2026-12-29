@@ -155,6 +155,17 @@ class Window:
         self.scope.bind('<<ComboboxSelected>>',lambda e:self.populate())
         btn('History','Historie',self.show_history)
         btn('Export','Export',self.save)
+        row=bar()
+        add(ttk.Label(row),'Find in results','Hledat ve výsledcích')
+        self.query=tk.StringVar()
+        search=ttk.Entry(row,textvariable=self.query)
+        search.pack(side='left',fill='x',expand=True,padx=6)
+        self.count=tk.StringVar()
+        ttk.Label(row,textvariable=self.count,foreground=green).pack(side='right')
+        btn('Clear','Vymazat',lambda:self.query.set(''))
+        win.bind('<Control-f>',lambda e:search.focus_set())
+        search.bind('<Escape>',lambda e:self.query.set(''))
+        self.query.trace_add('write',lambda *_:self.populate())
         panes=ttk.Panedwindow(top,orient='horizontal')
         panes.pack(fill='both',expand=True,pady=8)
         left=ttk.Frame(panes)
@@ -339,8 +350,11 @@ class Window:
         folders={}
         self.rows=[]
         scope=self.scope.current()
+        term=self.query.get().strip().casefold()
         for row in self.fresh if scope==3 else self.report['findings']:
             if scope in (1,2) and row['level']!=('error' if scope==1 else 'warning'):
+                continue
+            if term and term not in (row['location']+' '+row['message']).casefold():
                 continue
             self.rows.append(row)
             path,n=w.location(row)
@@ -351,6 +365,7 @@ class Window:
                 parent=folders[parent,part]
             item=self.tree.insert(parent,'end',text=f"{n}   {row['message']}",tags=(row['level'],))
             self.data[item]=row
+        self.count.set(f"{len(self.rows)} / {len(self.report['findings'])}")
         if self.data:
             self.tree.selection_set(next(iter(self.data)))
         else:

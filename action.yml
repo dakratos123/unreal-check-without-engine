@@ -1,0 +1,22 @@
+name: Unreal Check
+description: Scan a checked-out Unreal C++ project without installing Unreal Engine
+inputs:
+  project:
+    description: Project directory relative to the repository root
+    default: '.'
+  warnings-as-errors:
+    description: Fail on warnings as well as errors
+    default: 'false'
+outputs:
+  report:
+    description: Absolute path to the SARIF report
+    value: ${{ steps.scan.outputs.report }}
+runs:
+  using: composite
+  steps:
+    - id: scan
+      shell: bash
+      env:
+        PROJECT_DIR: ${{ inputs.project }}
+        STRICT: ${{ inputs.warnings-as-errors }}
+      run: python -I "$GITHUB_ACTION_PATH/integrations/ci_scan.py"

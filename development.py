@@ -52,6 +52,13 @@ def blueprint(text):
         if exec_pins and not any(p in linked and 'EGPD_Output' not in p for p in exec_pins) and any(
                 'EGPD_Output' not in p for p in exec_pins):
             findings.append([name,'NO-EXEC','No visible incoming execution link'])
+        if 'K2Node_IfThenElse' in rows[0]:
+            condition=next((p for p in pins if 'PinName="Condition"' in p),None)
+            if condition and condition not in linked and 'bOrphanedPin=True' not in condition:
+                value=re.search(r'\bDefaultValue="(true|false)"',condition,re.I)
+                if value:
+                    findings.append([name,'CONSTANT-BRANCH',
+                        'Condition is '+value[1].lower()+' in this selection. Check for a missing connection.'])
         for pin in linked:
             match=re.search(r'LinkedTo=\(([^)]*)\)',pin)
             targets=re.findall(r'(\w+)\s+[0-9A-Fa-f]{32}',match[1]) if match else []

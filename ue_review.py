@@ -101,7 +101,7 @@ def prompt(root,report,rows):
 def propose(root,row):
     name,_=location(row)
     msg=row['message']
-    if not name.endswith('.h') or not (msg.startswith('reflected type, but ') or msg=='the generated include must be the last one'):
+    if not name.endswith('.h') or not (msg.startswith('reflected type, but ') or msg in ('the generated include must be the last one','duplicate generated include')):
         return
     f=source(root,name)
     before=f.read_bytes()
@@ -119,7 +119,16 @@ def propose(root,row):
         return
     generated=f.stem+'.generated.h'
     exists=[i for i in indexes if '.generated.h' in lines[i]]
-    if exists:
+    if msg=='duplicate generated include':
+        # Keep a single copy last, without guessing which foreign header to remove.
+        if len(exists)<2 or any('"'+generated+'"' not in lines[i] for i in exists):
+            return
+        if not re.search(r'^\s*U(?:CLASS|ENUM|STRUCT|INTERFACE)\s*\(',text,re.M):
+            return
+        lines.insert(last+1,lines[exists[-1]])
+        for i in reversed(exists):
+            lines.pop(i)
+    elif exists:
         if len(exists)!=1 or '"'+generated+'"' not in lines[exists[0]] or exists[0]==last:
             return
         lines.insert(last+1,lines[exists[0]])

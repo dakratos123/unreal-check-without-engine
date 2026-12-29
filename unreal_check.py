@@ -33,6 +33,12 @@ PROPERTY = re.compile(r'UPROPERTY\s*\(((?:[^()]|\([^()]*\))*)\)\s*([\w:<>,\s\*]+
 FUNCTION = re.compile(r'UFUNCTION\s*\(((?:[^()]|\([^()]*\))*)\)\s*((?:virtual|static|FORCEINLINE)\s+)*([\w:<>,\*&\s]+?)\s*\b(\w+)\s*\(([^)]*)\)\s*(const)?\s*(?:override)?\s*([;{])', re.S)
 
 
+def specifiers(text):
+    """Only direct flags count. Ignore quoted values and nested metadata."""
+    plain = re.sub(r'"(?:\\.|[^"\\])*"', '', text)
+    return {item.strip().lower() for item in re.sub(r'\([^()]*\)', '', plain).split(',')}
+
+
 def blank(match):
     return re.sub(r'[^\n]', ' ', match[0])
 
@@ -103,6 +109,10 @@ class Project:
             if re.search(r'^\s*(UCLASS|USTRUCT|UENUM|UINTERFACE)\s*\(', text, re.M):
                 if file.stem+'.generated.h' not in names:
                     self.say('error', file, text, 0, f'reflected type, but {file.stem}.generated.h is not included')
+                elif names.count(file.stem+'.generated.h') > 1:
+                    copies = list(re.finditer(r'^[ \t]*#include\s+"'+re.escape(file.stem)+r'\.generated\.h"', text, re.M))
+                    if len(copies)>1 and not re.search(r'^\s*#\s*(?:if|elif|else|endif)', text, re.M):
+                        self.say('error', file, text, copies[1].start(), 'duplicate generated include')
                 elif names[-1] != file.stem+'.generated.h':
                     self.say('error', file, text, text.index('.generated.h'), 'the generated include must be the last one')
             for m in reflected:
@@ -145,6 +155,12 @@ class Project:
                 for c in list(ancestors(name))[1:]:
                     if field in props.get(c, ()):
                         say('error', at, f'{what}: a property of {c} has the same name')
+                flags = specifiers(spec)
+                if {'blueprintreadonly','blueprintreadwrite'} <= flags:
+                    say('error', at, f'{what}: choose either BlueprintReadOnly or BlueprintReadWrite')
+                if len(flags & {'editanywhere','editinstanceonly','editdefaultsonly',
+                                'visibleanywhere','visibleinstanceonly','visibledefaultsonly'}) > 1:
+                    say('error', at, f'{what}: choose only one Edit or Visible property specifier')
                 if 'std::' in kind_of:
                     say('error', at, f'{what}: UHT does not know {kind_of}')
                 if re.search(r'\b(size_t|unsigned|long|short|char)\b', kind_of):
@@ -179,8 +195,14 @@ class Project:
                 if re.search(r'\bBlueprint(Callable|Pure)\b', spec) and 'Category' not in spec:
                     say('warning', at, f'{what}: no Category')
                 need = None
-                if re.search(r'\b(Server|Client|NetMulticast)\b', re.sub(r'"[^"]*"', '', spec), re.I):
-                    if not re.search(r'\b(Reliable|Unreliable)\b', spec, re.I):
+                flags = specifiers(spec)
+                routes = flags & {'server','client','netmulticast'}
+                if routes:
+                    if len(routes)>1:
+                        say('error', at, f'{what}: choose a single RPC target (Server, Client or NetMulticast)')
+                    if {'reliable','unreliable'} <= flags:
+                        say('error', at, f'{what}: an RPC cannot be both Reliable and Unreliable')
+                    if not flags & {'reliable','unreliable'}:
                         say('error', at, f'{what}: an RPC must be Reliable or Unreliable')
                     if result != 'void':
                         say('error', at, f'{what}: an RPC cannot return a value')
