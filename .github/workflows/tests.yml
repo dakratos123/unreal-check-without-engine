@@ -109,9 +109,9 @@ jobs:
           findstr /C:"Game Test" setup-output.txt
 
   release:
-    name: Publish v0.2.0
+    name: Publish v0.2.1
     needs: [test, browser, vscode, mcp]
-    if: github.event_name == 'push' && github.repository == 'dakratos123/unreal-check-without-engine' && github.ref == 'refs/heads/main' && github.event.before == 'df9a8d0488ad152c789e9bbcf0f71b6743d0ad0d'
+    if: github.event_name == 'push' && github.repository == 'dakratos123/unreal-check-without-engine' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v0.2.1')
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -144,4 +144,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create v0.2.0 public/* --target "$GITHUB_SHA" --title "Unreal Check v0.2.0" --notes-file RELEASE.md
+          gh release create v0.2.1 public/* --target "$GITHUB_SHA" --title "Unreal Check v0.2.1" --notes-file RELEASE.md

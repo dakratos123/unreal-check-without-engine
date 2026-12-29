@@ -63,7 +63,7 @@ Static analysis can miss issues. Confirm results with UnrealHeaderTool and a rea
 
 [Release notes and checksums](https://github.com/dakratos123/unreal-check-without-engine/releases/latest) · [Český návod a MCP](ASSISTANT.md) · [Known limitations](#known-limitations) · [MIT license](LICENSE)
 
-## What you can do in v0.2.0
+## What you can do in v0.2.1
 
 | Tool | What it checks | Required input |
 | --- | --- | --- |
