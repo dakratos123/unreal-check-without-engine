@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: dakratos123/unreal-check-without-engine@main
+      - uses: dakratos123/unreal-check-without-engine@90222aebe8285e406f552792647c3ed4a25ec9f8
         id: preflight
         with:
           project: '.'

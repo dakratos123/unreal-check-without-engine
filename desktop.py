@@ -345,6 +345,7 @@ class Window:
     def populate(self):
         self.tree.delete(*self.tree.get_children())
         self.data={}
+        self.count.set('')
         if not self.report:
             return
         folders={}

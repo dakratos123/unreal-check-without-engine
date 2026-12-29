@@ -12,6 +12,33 @@
 - **Browser** — Extract the ZIP, open **index.html** and click **Try example**. See four findings without sharing any code. [View screenshot](docs/media/browser.jpg). For cross-file replication checks, use the desktop app or CLI.
 - **Česky** — Rozbal ZIP, spusť **UnrealCheck.exe**, zapni **Čeština** a otevři **Vývoj hry**. [Český návod a ukázky](GAME_TOOLS.md) · [Plná kontrola a propojení s AI](ASSISTANT.md)
 
+## Try a fix in 30 seconds
+
+The following features are in the **source preview**. Published ZIPs may be older. Download [this branch](https://github.com/dakratos123/unreal-check-without-engine/archive/refs/heads/codex/preflight-upgrades.zip), extract it and open `index.html`. Choose **Paste C++ code**, leave the filename as `Example.h`, and paste this deliberately broken header.
+
+```cpp
+#include "CoreMinimal.h"
+#include "Example.generated.h"
+#include "Example.generated.h"
+UCLASS()
+class AExample : public AActor {
+    GENERATED_BODY()
+public:
+    UFUNCTION(Server, Client, Reliable)
+    void OpenDoor();
+};
+```
+
+Choose **Check header**. Expect two findings. Review the include changes, then select **Apply to pasted code and recheck**. The repeated include disappears. The RPC still needs a decision about which machine should run it. Change the target to `Server` for this example and recheck. The browser only edits the text box. It cannot verify the implementation or write to the original file.
+
+- **C++ and networking** — Find conflicting RPC targets or reliability, conflicting Blueprint access and incompatible Edit/Visible flags.
+- **Blueprint Analyzer** — Review branches with an explicit constant condition and no visible link in copied graph text. A partial selection can omit a connection.
+- **Desktop** — Press Ctrl+F to search paths and messages. Escape clears the text filter. Copy for AI and bulk fixes use the visible findings. Export keeps the full report.
+- **Browser** — Filter the displayed findings. Save report retains the unfiltered list up to the display limit. Diagnostic messages are in English.
+- **CI** — [Run the checker on game commits](#optional-integration-for-a-game-repository).
+
+Found a valid declaration that triggers an error? [Send a minimal example](https://github.com/dakratos123/unreal-check-without-engine/issues/new?template=check.yml). Please omit proprietary code.
+
 ## Why does this header fail?
 
 In a reflected header, `Door.generated.h` must be the last include. The CLI flags the exact line. Review the diff with `--preview` before using `--fix` to write the change and rescan.
@@ -102,14 +129,19 @@ python3 unreal_check.py ../Game --undo
 
 - **--changed REF** retains project-wide context and filters findings to modified, staged and untracked paths relative to a Git commit. It still parses the project. Removed files have no lines to report. Use a full scan to see indirect effects in unchanged files.
 - **--baseline** compares by relative path, severity and message, ignoring line movement and preserving duplicates. Compare reports made with the same settings. **--output** replaces the target file. Use **--sarif-prefix Source/** if the scanned root is the repository's Source directory.
-- **--preview** is read-only. **--fix** writes immediately and scans again. Both support adding or moving a generated include in simple headers with an unconditional include block. Conditional includes, complex comments and ambiguous headers are skipped. Always review the diff and run a real build.
+- **--preview** is read-only. **--fix** writes immediately and scans again. Both support adding, deduplicating or moving a generated include in simple headers with an unconditional include block. Conditional includes, complex comments and ambiguous headers are skipped. Always review the diff and run a real build.
 - **--undo** restores the latest batch for this path. If a file changed afterward, use the backup path printed in the error to compare manually.
 
 ### Optional integration for a game repository
 
 Run `python3 integrations/install_hooks.py /path/to/Game` once from a stable installation. The script refuses to overwrite existing hooks. The pre-commit hook scans a temporary copy of the staged snapshot. The pre-push hook checks each outgoing tip. These checks require Git and a trusted repository, may be expensive on large asset trees and can block commits or pushes on errors. To uninstall, remove only the two installed files printed by the script after verifying their Unreal Check marker.
 
-For GitHub Actions, copy [the example workflow](integrations/unreal-check.yml) to the game's .github/workflows directory. Pin the checker checkout to a reviewed commit. The example runs on push and pull requests, then uploads SARIF to GitHub Code Scanning. This needs Code Scanning enabled and permission to upload results. Remove the upload step and security-events permission if unavailable. No game repository is modified by installing the checker itself.
+Copy [the example workflow](integrations/unreal-check.yml) to `.github/workflows/unreal-check.yml` in your game repository. The example pins the composite action to a specific revision. It runs on pushes, pull requests and manual dispatch, with read-only repository permission. Use a Linux runner and Python 3.9 or later.
+
+- Set `project` to a directory such as `Games/MyGame` if the game is in a subfolder. Include at least one C++ module with a Build.cs file.
+- Errors fail the job. Set `warnings-as-errors: 'true'` to block warnings too. An incomplete scan also fails.
+- Read the counts in the job summary. The workflow retains a downloadable SARIF report for seven days, including on findings. Anyone who can access that artifact may see paths and messages.
+- For optional GitHub Code Scanning, enable it for the repository, grant `security-events: write` on trusted runs and use `github/codeql-action/upload-sarif@v4` with `sarif_file: ${{ steps.preflight.outputs.report }}`. Keep the artifact step for read-only runs.
 
 ## Choose your edition
 
