@@ -32,7 +32,7 @@ with sync_playwright() as pw:
         assert page.input_value("#code").count("generated.h")==1
         page.fill("#code",'#if DEBUG\n'+duplicate+'\n#endif')
         page.click("#check")
-        page.wait_for_function("!document.querySelector('#check').disabled")
+        page.wait_for_selector("#check:enabled")
         assert not page.is_visible("#apply")
         page.fill("#code","UFUNCTION(Server, Client, Reliable, Unreliable) void Run();")
         page.click("#check")
