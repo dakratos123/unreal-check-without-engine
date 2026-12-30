@@ -28,9 +28,22 @@ ENGINE = {
     'AGameModeBase': 'OptionsString GameSession GameState DefaultPlayerName PlayerStateClass DefaultPawnClass',
     'AGameStateBase': 'GameModeClass PlayerArray ReplicatedWorldTimeSeconds'}
 PARENT = {'APawn': 'AActor', 'ACharacter': 'APawn', 'AHUD': 'AActor', 'AGameModeBase': 'AActor', 'AGameStateBase': 'AActor'}
+# Engine callbacks that are UFUNCTIONs already. An override must not repeat the macro.
+INHERITED = set('OnRep_ReplicatedMovement OnRep_AttachmentReplication OnRep_Owner OnRep_Instigator OnRep_ReplicateMovement OnRep_PlayerState OnRep_Controller '
+                'OnRep_Pawn OnRep_IsActive OnRep_Transform OnRep_Visibility OnRep_IsCrouched OnRep_ReplicatedBasedMovement OnRep_RootMotion '
+                'OnRep_MatchState OnRep_GameModeClass OnRep_SpectatorClass OnRep_ReplicatedHasBegunPlay OnRep_ReplicatedWorldTimeSeconds OnRep_ReplicatedWorldTimeSecondsDouble '
+                'OnRep_Score OnRep_PlayerName OnRep_PlayerId OnRep_UniqueId OnRep_bIsInactive OnRep_ActivateAbilities'.split())
 REFLECTED = re.compile(r'^[ \t]*(UCLASS|USTRUCT)\s*\(([^;{}]*?)\)\s*(?:class|struct)\s+(?:\w+_API\s+)?(\w+)(?:\s+final)?\s*(?::\s*public\s+(\w+)[^{;]*)?(\{)', re.M)
-PROPERTY = re.compile(r'UPROPERTY\s*\(((?:[^()]|\([^()]*\))*)\)\s*([\w:<>,\s\*]+?)\s*\b(\w+)\s*(\[[^\]]*\])?\s*(?::\s*\d+\s*)?(?:=[^;]*|\{[^;]*\})?;', re.S)
-FUNCTION = re.compile(r'UFUNCTION\s*\(((?:[^()]|\([^()]*\))*)\)\s*((?:virtual|static|FORCEINLINE)\s+)*([\w:<>,\*&\s]+?)\s*\b(\w+)\s*\(([^)]*)\)\s*(const)?\s*(?:override)?\s*([;{])', re.S)
+# The length limits keep a damaged file from taking minutes.
+PARENS = r'(?:[^()]|\((?:[^()]|\([^()]*\))*\))*'
+DEPRECATED = r'(?:UE_DEPRECATED\w*\s*\([^()]*\)\s*)?'
+PROPERTY = re.compile(r'UPROPERTY\s*\(('+PARENS+r')\)\s*'+DEPRECATED+r'([\w:<>,\s\*]{1,400}?)\s*\b(\w+)(?:\s*(\[[^\]]*\]))?(?:\s*:\s*\d+)?\s*(?:=[^;]*|\{[^;]*\})?;', re.S)
+FUNCTION = re.compile(r'UFUNCTION\s*\(('+PARENS+r')\)\s*'+DEPRECATED+r'((?:virtual|static|FORCEINLINE)\s+)*([\w:<>,\*&\s]{1,400}?)\s*\b(\w+)\s*\(('+PARENS+r')\)(?:\s*(const)\b)?(?:\s*override\b)?\s*([;{])', re.S)
+
+
+def quiet(text):
+    """Brackets and punctuation inside strings would end a macro early. Positions stay the same."""
+    return re.sub(r'"(?:\\.|[^"\\\n])*"', lambda m: re.sub(r'[(){};,=]', '_', m[0]), text)
 
 
 def specifiers(text):
@@ -62,7 +75,21 @@ def block(text, start):
 
 
 def arguments(text):
+    # UPARAM(DisplayName="X") and defaults such as FVector(1, 1, 1) are not parameters of their own.
+    text = re.sub(r'\bUPARAM\s*\('+PARENS+r'\)', '', text)
+    text = re.sub(r'\('+PARENS+r'\)', '()', text)
     return [a.split('=')[0].strip() for a in re.split(r',(?![^<]*>)', text) if a.strip()]
+
+
+def includes(text):
+    """Includes at the level of the generated one. UHT skips those in a nested #if."""
+    found = []; depth = 0
+    for m in re.finditer(r'^[ \t]*#[ \t]*(?:(if|endif)|include\s+"([^"]+)")', text, re.M):
+        depth += (m[1] == 'if')-(m[1] == 'endif')
+        if m[2]:
+            found.append((m[2], depth))
+    level = max((d for name, d in found if name.endswith('.generated.h')), default=0)
+    return [name for name, d in found if d <= level]
 
 
 def walk(root):
@@ -97,7 +124,7 @@ class Project:
 
     def rules(self):
         """What UnrealHeaderTool refuses, and a few things that only the linker or a second player would notice."""
-        props = {k: set(v.split()) for k, v in ENGINE.items()}; parent = dict(PARENT); classes = []
+        props = {k: set(v.split()) for k, v in ENGINE.items()}; parent = dict(PARENT); classes = []; where = {}
         for file, text in self.files.items():
             if file.suffix != '.h':
                 if file.suffix == '.cpp':
@@ -105,13 +132,13 @@ class Project:
                     if first and Path(first[1]).name != file.stem+'.h' and any(o.name == file.stem+'.h' for o in self.files):
                         self.say('warning', file, text, first.start(), f'{file.stem}.h should be the first include')
                 continue
-            reflected = list(REFLECTED.finditer(text)); names = re.findall(r'#include\s+"([^"]+)"', text)
-            if re.search(r'^\s*(UCLASS|USTRUCT|UENUM|UINTERFACE)\s*\(', text, re.M):
+            text = quiet(text); reflected = list(REFLECTED.finditer(text)); names = includes(text)
+            if re.search(r'^\s*(UCLASS|USTRUCT|UINTERFACE)\s*\(', text, re.M) or file.stem+'.generated.h' in names:   # UENUM alone does not need it
                 if file.stem+'.generated.h' not in names:
                     self.say('error', file, text, 0, f'reflected type, but {file.stem}.generated.h is not included')
                 elif names.count(file.stem+'.generated.h') > 1:
                     copies = list(re.finditer(r'^[ \t]*#include\s+"'+re.escape(file.stem)+r'\.generated\.h"', text, re.M))
-                    if len(copies)>1 and not re.search(r'^\s*#\s*(?:if|elif|else|endif)', text, re.M):
+                    if len(copies)>1 and not re.search(r'^\s*#\s*(?:if|elif|else|endif)', text[copies[0].end():copies[1].start()], re.M):
                         self.say('error', file, text, copies[1].start(), 'duplicate generated include')
                 elif names[-1] != file.stem+'.generated.h':
                     self.say('error', file, text, text.index('.generated.h'), 'the generated include must be the last one')
@@ -121,7 +148,7 @@ class Project:
                 if m[4]:
                     parent[m[3]] = m[4]
                 for p in PROPERTY.finditer(inside):
-                    props[m[3]].add(p[3])
+                    props[m[3]].add(p[3]); where.setdefault((m[3], p[3]), p.start())
 
         def ancestors(name):
             seen = set()
@@ -129,7 +156,7 @@ class Project:
                 seen.add(name); yield name; name = parent.get(name)
 
         code = '\n'.join(t for f, t in self.files.items())
-        registered = set(re.findall(r'DOREPLIFETIME\w*\(\s*(\w+)\s*,\s*(\w+)', code))
+        registered = set(re.findall(r'DOREPLIFETIME(?!_ACTIVE_OVERRIDE|_CHANGE)\w*\s*\(\s*(\w+)\s*,\s*(\w+)', code))
         callbacks = defaultdict(set)
         for _, _, match, content, _ in classes:
             for fn in FUNCTION.finditer(content):
@@ -138,14 +165,15 @@ class Project:
         for src in self.files.values():
             for reg in re.finditer(r'\b(\w+)::GetLifetimeReplicatedProps\s*\([^)]*\)\s*(?:const\s*)?\{', src):
                 scope = block(src, reg.end()-1)
-                for field in re.findall(r'DOREPLIFETIME\w*\(\s*ThisClass\s*,\s*(\w+)', scope):
+                for field in re.findall(r'DOREPLIFETIME(?!_ACTIVE_OVERRIDE|_CHANGE)\w*\s*\(\s*ThisClass\s*,\s*(\w+)', scope):
                     registered.add((reg[1], field))
         for file, text, m, inside, base in classes:
-            for field in re.findall(r'DOREPLIFETIME\w*\(\s*ThisClass\s*,\s*(\w+)', inside):
+            for field in re.findall(r'DOREPLIFETIME(?!_ACTIVE_OVERRIDE|_CHANGE)\w*\s*\(\s*ThisClass\s*,\s*(\w+)', inside):
                 registered.add((m[3], field))
             kind, name = m[1], m[3]; made = []; functions = set()
             say = lambda level, position, message: self.say(level, file, text, position, f'{name}{message}')
             body = re.search(r'GENERATED_(?:UCLASS_|USTRUCT_)?BODY\s*\(\s*\)', inside)
+            body_macro = body[0] if body else ''
             if not body:
                 say('error', m.start(), ': GENERATED_BODY() is missing')
             if not re.match('[AU][A-Z]' if kind == 'UCLASS' else 'F[A-Z]', name):
@@ -167,32 +195,38 @@ class Project:
                     say('error', at, f'{what}: use a sized type, not {kind_of}')
                 if kind_of.endswith('*'):
                     say('warning', at, f'{what}: raw pointer, TObjectPtr is preferred')
-                if re.search(r'\bBlueprintRead(Only|Write)\b', spec):
-                    if re.fullmatch(r'(?:const )?(uint16|uint32|uint64|int8|int16)', kind_of):
+                if re.search(r'\bBlueprintRead(Only|Write)\b', spec, re.I):
+                    if re.fullmatch(r'(?:const )?(uint16|uint32|uint64|int8|int16)', kind_of) and not re.search(r'\w\s*:\s*\d+\s*(?:=[^;]*)?;$', p[0]):   # a bit field is a bool
                         say('error', at, f'{what}: Blueprints have no {kind_of}')
                     access = re.findall(r'\b(public|private|protected)\s*:', inside[:p.start()])
-                    if kind == 'UCLASS' and (not access or access[-1] == 'private') and not re.search(r'AllowPrivateAccess', spec):
+                    if not access and 'UCLASS_BODY' in body_macro:   # this macro ends with public:
+                        access = ['public']
+                    if kind == 'UCLASS' and (not access or access[-1] == 'private') and not re.search(r'AllowPrivateAccess', spec, re.I):
                         say('error', at, f'{what}: a Blueprint property cannot be private')
-                if re.search(r'\bReplicated(Using)?\b', spec):
-                    notify = re.search(r'ReplicatedUsing\s*=\s*(\w+)', spec)
-                    if notify and not any(notify[1] in callbacks[c] for c in ancestors(name)):
+                if re.search(r'\bReplicated(Using)?\b', spec, re.I):
+                    notify = re.search(r'ReplicatedUsing\s*=\s*(\w+)', spec, re.I)
+                    if notify and not (notify[1] in INHERITED and not re.search(r'\b'+notify[1]+r'\s*\(', inside)) and not any(notify[1] in callbacks[c] for c in ancestors(name)) \
+                            and not re.search(r'\b'+notify[1]+r'\s*\([^;{}]*\)\s*(?:const\s*)?override\b', inside):
                         say('error', at, f'{what}: {notify[1]} is not a UFUNCTION')
                     if kind == 'UCLASS' and (name, field) not in registered:
-                        say('error', at, f'{what}: replicated, but there is no DOREPLIFETIME for it')
+                        # An actor always needs it. A plain UObject may be sent by its owner in another way.
+                        root = list(ancestors(name))[-1]
+                        say('warning' if root == 'UObject' and not any(c == name for c, _ in registered) else 'error', at, f'{what}: replicated, but there is no DOREPLIFETIME for it')
             for q in FUNCTION.finditer(inside):
                 spec, result, called, given, const, end = q[1], ' '.join(q[3].split()), q[4], arguments(q[5]), q[6], q[7]
                 at = base+q.start(); what = '::'+called; const = ' const' if const else ''
                 for a in given:
                     last = re.search(r'(\w+)$', a)
                     for c in () if 'static' in q[0][:q[0].index(q[4])].split() else ancestors(name):   # UHT allows it in static functions
-                        if last and last[1] in props.get(c, ()):
+                        # Shipped plugins show that UHT accepts it when the property comes later in the same class.
+                        if last and last[1] in props.get(c, ()) and not (c == name and where.get((c, last[1]), -1) > q.start()):
                             say('error', at, f'{what}: the parameter {last[1]} repeats a property of {c}')
                     if 'std::' in a:
                         say('error', at, f'{what}: UHT does not know {a}')
                 if called in functions:
                     say('error', at, f'{what}: a UFUNCTION cannot be overloaded')
                 functions.add(called)
-                if re.search(r'\bBlueprint(Callable|Pure)\b', spec) and 'Category' not in spec:
+                if re.search(r'\bBlueprint(Callable|Pure)\b', spec, re.I) and 'category' not in spec.lower():
                     say('warning', at, f'{what}: no Category')
                 need = None
                 flags = specifiers(spec)
@@ -211,18 +245,18 @@ class Project:
                     if any('&' in a and 'const' not in a for a in given):
                         say('error', at, f'{what}: an RPC cannot have an out parameter')
                     need = f'virtual void {called}_Implementation({", ".join(given)});'
-                    if 'WithValidation' in spec:
+                    if 'withvalidation' in flags:
                         validator = re.escape(called) + r'_Validate\s*\([^;{}]*\)\s*(?:const\s*)?(?:override\s*)?\{'
                         if not re.search(r'\b'+name+r'::'+validator, code) and not re.search(r'\b'+validator, inside):
                             say('error', at, f'{what}_Validate has no body')
                         if not re.search(r'\b'+called+r'_Validate\s*\(', inside):
                             made.append(f'virtual bool {called}_Validate({", ".join(given)});')
-                elif 'BlueprintNativeEvent' in spec:
+                elif 'blueprintnativeevent' in flags:
                     need = f'virtual {result} {called}_Implementation({", ".join(given)}){const};'
                 if need:
-                    if not re.search(called+r'_Implementation\s*\([^)]*\)', inside):
+                    if not re.search(called+r'_Implementation\s*\('+PARENS+r'\)', inside):
                         made.append(need)
-                    if not re.search(r'\b'+name+'::'+called+r'_Implementation\s*\([^;{}]*\)\s*(?:const\s*)?\{', code) and not re.search(called+r'_Implementation\s*\([^)]*\)[^;{]*\{', inside):
+                    if not re.search(r'\b'+name+'::'+called+r'_Implementation\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?\{', code) and not re.search(called+r'_Implementation\s*\('+PARENS+r'\)[^;{]*(?:\{|\bPURE_VIRTUAL\b)', inside):
                         say('error', at, f'{what}_Implementation has no body')
             if body:
                 shape = (f'public: using ThisClass={name}; using Super={m[4] or "UObject"}; static UClass* StaticClass(); '+' '.join(made)+' private:'
@@ -397,8 +431,8 @@ def main():
             if plans:
                 print('Backup:',workflow.apply(root,plans),file=sys.stderr)
                 report=collect()
-        if a.format != 'text' and hasattr(sys.stdout, 'reconfigure'):
-            sys.stdout.reconfigure(encoding='utf-8')
+        if hasattr(sys.stdout, 'reconfigure'):      # a console without the letter must not stop the check
+            sys.stdout.reconfigure(**(dict(errors='replace') if a.format == 'text' else dict(encoding='utf-8')))
         rows=[r for r in report['findings'] if not a.no_warnings or r['level']=='error']
         if a.format=='ai':
             output=workflow.prompt(root,report,rows)

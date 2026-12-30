@@ -2,9 +2,9 @@
 from collections import defaultdict
 import re
 
-DECL = re.compile(r'(?:^|(?<=[;}:\n]))\s*(?:(?:virtual|static|explicit|inline|FORCEINLINE)\s+)*'
-                  r'(?:(?:[\w:<>]+[*&]?)[ \t]+)?(\w+)\s*\(([^();{}]*)\)\s*(const\b)?\s*'
-                  r'(?:override\s*)?(?:final\s*)?;',re.M)
+DECL = re.compile(r'(?:^|(?<=[;}:]))[ \t]*(?:(?:virtual|static|explicit|inline|FORCEINLINE)\s+)*'
+                  r'(?:(?:[\w:<>]+[*&]?)[ \t]+)?(\w+)\s*\(([^();{}]*)\)(?:\s*(const\b))?'
+                  r'(?:\s*override\b)?(?:\s*final\b)?\s*;',re.M)
 CALL = re.compile(r'(?<![.>:])\b(\w+)\s*\(')
 
 
@@ -37,7 +37,9 @@ def check(classes,definitions,masked,signature,api,warn):
             before=body[:decl.start(1)]
             if before.count('{')!=before.count('}') or re.search(r'\b(?:UFUNCTION|template)\b[^;{}]*$',before):
                 continue
-            if (name,signature(decl[2],decl[3],api.arguments)) not in defined:
+            # A body with an initializer list, or one whose parameters are only written differently, is not missing.
+            body_of=re.compile(r'\b'+cls+r'(?:<[^<>]*>)?::'+name+r'\s*\((?:[^(){};]|\([^(){};]*\))*\)[^;(){}]*[{:]')
+            if (name,signature(decl[2],decl[3],api.arguments)) not in defined and not any(body_of.search(t) for t in masked.values()):
                 warn(header,base+decl.start(1),'LINK-MISSING',f'{cls}::{name} called locally without matching definition. Check the .cpp and linked modules.')
         for field in re.finditer(r'\b(?:(?:class\s+)?\w+\s*\*\s*|(?:bool|u?int(?:8|16|32|64)?|float|double)\s+)(\w+)\s*;',body):
             name=field[1]

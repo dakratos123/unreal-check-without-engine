@@ -109,22 +109,25 @@ def propose(root,row):
         text=before.decode('utf-8-sig')
     except UnicodeDecodeError:
         return      # Leave files in another encoding to their author.
-    lines=text.splitlines(keepends=True)
+    lines=text.split('\n')
+    lines=[l+'\n' for l in lines[:-1]]+lines[-1:]
+    # Comments become blanks, so a license or a documentation block does not matter.
+    code=re.sub(r'"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?\*/',lambda m: m[0] if m[0][0]=='"' else re.sub(r'[^\n]',' ',m[0]),text,flags=re.S).split('\n')
     # Only an uninterrupted block of ordinary includes before the first declaration.
-    indexes=[i for i,l in enumerate(lines) if re.match(r'^\s*#\s*include\b',l)]
-    if not indexes or re.search(r'^\s*#\s*(?:if|else|elif|endif)|/\*|\\\r?\n',text,re.M):
+    indexes=[i for i,l in enumerate(code) if re.match(r'^\s*#\s*include\b',l)]
+    if not indexes:
         return
-    first,last=indexes[0],indexes[-1]
-    if any(not re.fullmatch(r'\s*#include\s+(?:"[^"]+"|<[^>]+>)\s*',lines[i]) for i in indexes):
+    last=indexes[-1]
+    if any(not re.fullmatch(r'\s*#include\s+(?:"[^"]+"|<[^>]+>)\s*',code[i]) or '*/' in lines[i] or '/*' in lines[i] for i in indexes):
         return
-    if any(l.strip() and not l.strip().startswith('//') and l.strip()!='#pragma once'
-           for i,l in enumerate(lines[:last+1]) if i not in indexes):
+    # Conditions, macros or code between the includes are left to the author.
+    if any(l.strip() and l.strip()!='#pragma once' for i,l in enumerate(code[:last+1]) if i not in indexes):
         return
     generated=f.stem+'.generated.h'
-    exists=[i for i in indexes if '.generated.h' in lines[i]]
+    exists=[i for i in indexes if '.generated.h' in code[i]]
     if msg=='duplicate generated include':
         # Keep a single copy last, without guessing which foreign header to remove.
-        if len(exists)<2 or any('"'+generated+'"' not in lines[i] for i in exists):
+        if len(exists)<2 or any('"'+generated+'"' not in lines[i] or lines[i].strip()!=code[i].strip() for i in exists):
             return
         if not re.search(r'^\s*U(?:CLASS|ENUM|STRUCT|INTERFACE)\s*\(',text,re.M):
             return
@@ -137,7 +140,7 @@ def propose(root,row):
         lines.insert(last+1,lines[exists[0]])
         lines.pop(exists[0])
     else:
-        if generated in text or not re.search(r'^\s*U(?:CLASS|ENUM|STRUCT|INTERFACE)\s*\(',text,re.M):
+        if any(generated in l for l in code) or not re.search(r'^\s*U(?:CLASS|ENUM|STRUCT|INTERFACE)\s*\(',text,re.M):
             return
         lines.insert(last+1,'#include "'+generated+'"'+('\r\n' if '\r\n' in text else '\n'))
     after=(b'\xef\xbb\xbf' if before.startswith(b'\xef\xbb\xbf') else b'')+''.join(lines).encode()

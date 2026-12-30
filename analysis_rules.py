@@ -7,7 +7,7 @@ import re
 from graphlib import TopologicalSorter, CycleError
 
 INCLUDE = re.compile(r'^\s*#\s*include\s*["<]([^">\n]+)[">]', re.M)
-METHOD = re.compile(r'\b(\w+)::(\w+)\s*\(([^(){};]*)\)\s*(const\b)?\s*(?:noexcept\s*)?\{')
+METHOD = re.compile(r'\b(\w+)::(\w+)\s*\(([^(){};]*)\)(?:\s*(const\b))?(?:\s*noexcept\b)?\s*\{')
 MODULES = {'Blueprint/UserWidget.h':'UMG', 'EnhancedInputComponent.h':'EnhancedInput',
            'EnhancedInputSubsystems.h':'EnhancedInput', 'NiagaraComponent.h':'Niagara',
            'GameplayTagContainer.h':'GameplayTags', 'HttpModule.h':'HTTP',
@@ -24,11 +24,13 @@ def signature(params, const, arguments):
         if arg == 'void':
             continue
         # Drop a trailing parameter name, retaining unnamed types.
-        match = re.match(r'(.+?[\s*&])(\w+)$', arg)
+        match = re.match(r'(.+?[\s*&>])(\w+)$', arg)
         if match and match[1].strip() not in ('const','unsigned','signed','struct','class','long'):
             arg = match[1]
         # The header may say m0::Page or class UAnim* where the .cpp says Page or UAnim*.
-        arg = re.sub(r'\b(?:class|struct|enum)\s+|\b\w+\s*::\s*', '', arg).strip()
+        arg = re.sub(r'\b(?:class|struct|enum)\s+|\b\w+\s*::\s*|::\s*', '', arg).strip()
+        arg = re.sub(r'^(\w+)\s+const\b', r'const \1', arg)       # FVector const& is const FVector&
+        arg = re.sub(r'\bint\b', 'int32', arg)
         # A const on the parameter itself is not part of the function type.
         if '*' not in arg and '&' not in arg:
             arg = re.sub(r'^const\s+|\s+const$', '', arg)
@@ -156,16 +158,18 @@ def analyze(p, version, api):
         rpcs = {m[4]:m[1] for m in api.FUNCTION.finditer(body) if re.search(r'\b(Server|Client|NetMulticast)\b',m[1])}
         for m in re.finditer(r'^[ \t]*(?:TObjectPtr<\w+>|[UA][A-Z]\w*\s*\*)\s*(\w+)\s*(?:=[^;]*)?;',body,re.M):
             prefix = body[:m.start()].rstrip()
-            if prefix.count('{')==prefix.count('}') and not re.search(r'UPROPERTY\s*\([^;{}]*\)$',prefix):
+            if prefix.count('{')==prefix.count('}') and prefix.count('(')==prefix.count(')') and 'AddReferencedObjects' not in body and not re.search(r'UPROPERTY\s*\([^;{}]*\)$',prefix):
                 warn(header,base+m.start(),'GC',f'{m[1]}: check ownership. Use a reflected strong reference or a weak pointer as appropriate.')
         for m in re.finditer(r'\bprivate\s*:(.*?)(?=\b(?:public|protected)\s*:|\Z)',body,re.S):
             for fn in re.finditer(r'(?:^|;)\s*(?:static\s+)?\w+\s+(\w+)\s*\([^;{}]*\)\s*;',m[1]):
                 name=fn[1]
+                if name.endswith(('_Implementation','_Validate')):      # called by the generated code
+                    continue
                 if symbols[name]==1+sum(x[1][2]==name for x in definitions[cls]):
                     warn(header,base+m.start(1)+fn.start(1),'UNUSED',f'No other references to private {name} found. Check external callers.')
         for f,m,code in definitions[cls]:
             name = m[2]
-            declared = list(re.finditer(r'\b'+name+r'\s*\(((?:[^(){};]|\([^(){};]*\))*)\)\s*(const\b)?\s*(?:override\s*)?(?:final\s*)?;',body))
+            declared = list(re.finditer(r'\b'+name+r'\s*\(((?:[^(){};]|\([^(){};]*\))*)\)(?:\s*(const\b))?(?:\s*override\b)?(?:\s*final\b)?\s*;',body))
             if declared and signature(m[3],m[4],api.arguments) not in [signature(x[1],x[2],api.arguments) for x in declared]:
                 warn(f,m.start(),'SIGNATURE',f'{cls}::{name}: compare parameter types and const with {header.name}')
             if declared and name!=cls:
@@ -173,6 +177,7 @@ def analyze(p, version, api):
                     part=text[:pos].split('\n')[-1].strip()
                     part=re.sub(r'^.*[;{}:)]\s*','',part)
                     part=re.sub(r'^(?:(?:static|virtual|inline|FORCEINLINE|\w+_API)\s+)+','',part)
+                    part=re.sub(r'\bint\b','int32',part)
                     return part if re.fullmatch(r'\w+[*&]?',part) else ''
                 actual=return_type(masked[f],m.start())
                 expected={return_type(body,d.start()) for d in declared}
