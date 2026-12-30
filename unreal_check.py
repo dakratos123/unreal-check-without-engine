@@ -40,6 +40,8 @@ DEPRECATED = r'(?:UE_DEPRECATED\w*\s*\([^()]*\)\s*)?'
 PROPERTY = re.compile(r'UPROPERTY\s*\(('+PARENS+r')\)\s*'+DEPRECATED+r'([\w:<>,\s\*]{1,400}?)\s*\b(\w+)(?:\s*(\[[^\]]*\]))?(?:\s*:\s*\d+)?\s*(?:=[^;]*|\{[^;]*\})?;', re.S)
 FUNCTION = re.compile(r'UFUNCTION\s*\(('+PARENS+r')\)\s*'+DEPRECATED+r'((?:virtual|static|FORCEINLINE)\s+)*([\w:<>,\*&\s]{1,400}?)\s*\b(\w+)\s*\(('+PARENS+r')\)(?:\s*(const)\b)?(?:\s*override\b)?\s*([;{])', re.S)
 
+INTERFACE = re.compile(r'UINTERFACE\s*\([^;{}]*?\)\s*class\s+(?:\w+_API\s+)?U(\w+)[^;{]*\{[^{}]*\}\s*;[^{};]*?\bclass\s+(?:\w+_API\s+)?I\1\b[^;{]*\{')
+
 
 def quiet(text):
     """Brackets and punctuation inside strings would end a macro early. Positions stay the same."""
@@ -167,6 +169,16 @@ class Project:
                 scope = block(src, reg.end()-1)
                 for field in re.findall(r'DOREPLIFETIME(?!_ACTIVE_OVERRIDE|_CHANGE)\w*\s*\(\s*ThisClass\s*,\s*(\w+)', scope):
                     registered.add((reg[1], field))
+        for file, text in self.files.items():
+            for m in INTERFACE.finditer(quiet(text)) if file.suffix == '.h' else ():
+                inside = block(quiet(text), m.end()-1)
+                for q in FUNCTION.finditer(inside):
+                    # Without a declaration UHT writes an empty default. A declared one needs a body.
+                    body = q[4]+r'_Implementation\s*\('
+                    if 'blueprintnativeevent' in specifiers(q[1]) and re.search(r'\b'+body, inside) \
+                            and not re.search(r'\b'+body+PARENS+r'\)[^;{]*(?:\{|\bPURE_VIRTUAL\b|=\s*0)', inside) \
+                            and not re.search(r'\bI'+m[1]+'::'+body+r'[^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?\{', code):
+                        self.say('error', file, text, m.end()+q.start(), f'I{m[1]}::{q[4]}_Implementation has no body')
         for file, text, m, inside, base in classes:
             for field in re.findall(r'DOREPLIFETIME(?!_ACTIVE_OVERRIDE|_CHANGE)\w*\s*\(\s*ThisClass\s*,\s*(\w+)', inside):
                 registered.add((m[3], field))

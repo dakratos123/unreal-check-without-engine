@@ -9,7 +9,7 @@ body:
     id: version
     attributes:
       label: Checker version, edition and Unreal version
-      placeholder: v0.2.1, Windows desktop, UE 5.6
+      placeholder: v0.2.2, Windows desktop, UE 5.6
     validations:
       required: true
   - type: textarea

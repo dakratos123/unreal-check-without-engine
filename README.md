@@ -63,7 +63,7 @@ Static analysis can miss issues. Confirm results with UnrealHeaderTool and a rea
 
 [Release notes and checksums](https://github.com/dakratos123/unreal-check-without-engine/releases/latest) · [Český návod a MCP](ASSISTANT.md) · [Known limitations](#known-limitations) · [MIT license](LICENSE)
 
-## What you can do in v0.2.1
+## What you can do in v0.2.2
 
 | Tool | What it checks | Required input |
 | --- | --- | --- |
@@ -208,9 +208,11 @@ If you see `No *.Build.cs found`, check the path and make sure the C++ sources a
 | --- | --- |
 | Reflection | Missing or misplaced generated header, missing `GENERATED_BODY()`, unexpected class or struct prefix |
 | Replication | A replicated field without a matching `DOREPLIFETIME` registration, missing RepNotify `UFUNCTION` |
-| Networking | RPC without a reliability specifier, non-void RPC, output parameter, missing implementation or missing validation body for RPCs marked WithValidation |
+| Networking | RPC without a reliability specifier, non-void RPC, output parameter, missing implementation, also in interfaces, or missing validation body for RPCs marked WithValidation |
 | Blueprints | Private Blueprint properties without access metadata, unsupported integer types, overloaded reflected functions |
 | Naming and includes | A field hiding an inherited property, a parameter repeating a property name, an unexpected first include in a .cpp file |
+
+The rules were tried on 49 public Unreal projects, about 5,600 files. Version 0.2.2 reported no errors in them and found 1,459 of 1,465 planted mistakes. The projects were not compiled here, and planted mistakes are simpler than real ones, so expect both misses and false alarms in your code. See the [release notes](RELEASE.md) for the comparison with v0.2.1.
 
 Reflection declarations are parsed in `.h` files. The rules use text patterns and a short list of common engine properties. Review each finding in context.
 
@@ -304,7 +306,7 @@ The result is dist/UnrealCheck.exe. The basic packaged scan bundles Python. Expe
 
 ## Known limitations
 
-- The default parser uses patterns. Interfaces, macros, conditional compilation, nested declarations and metadata may be misread. The tool cannot validate runtime behavior or linking.
+- The default parser uses patterns. Macros, conditional compilation, nested declarations and metadata may be misread. The tool cannot validate runtime behavior or linking.
 - Descriptor files select a directory. The scanner reads literal dependencies and descriptors without executing Build.cs or resolving target-specific settings.
 - Quoted includes use local paths, module preference and then unique suffix or filename matches. Missing quoted headers can fall back to the mock API. This cannot reproduce all Unreal include rules.
 - Log grouping normalizes addresses and long standalone numbers. Check the original log for precise details.

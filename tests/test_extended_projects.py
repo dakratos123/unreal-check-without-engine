@@ -75,6 +75,15 @@ class Projects(unittest.TestCase):
         text = 'public:\n\tUFUNCTION(BlueprintNativeEvent) void Go(int32 V);\n\tvirtual void Go_Implementation(int32 V)PURE_VIRTUAL(,);'
         self.assertEqual([], self.run_on(self.cls(text)))
 
+    def test_interface(self):
+        text = (HEAD+'UINTERFACE()\nclass UUse : public UInterface { GENERATED_BODY() };\n\nclass M_API IUse\n{\n\tGENERATED_BODY()\npublic:\n'
+                '\tUFUNCTION(BlueprintNativeEvent) bool Use(AActor* Who);\n%s};\n')
+        declared = '\tvirtual bool Use_Implementation(AActor* Who)%s\n'
+        for middle, source in (('', ''), (declared % ' { return true; }', ''), (declared % ' = 0;', ''),
+                               (declared % ';', 'bool IUse::Use_Implementation(AActor* Who) { return true; }')):
+            self.assertEqual([], self.run_on(text % middle, '#include "A.h"\n'+source), middle)
+        self.assertEqual(['IUse::Use_Implementation has no body'], self.run_on(text % (declared % ';')))
+
     def test_same_signature_written_differently(self):
         text = 'public:\n\tATest(int32 V);\n\tint32 Get(const FVector& P, ::FThing* T) const;\n\tvoid Use();'
         src = '#include "A.h"\nATest::ATest(int32 V) : Super(V) {}\nint ATest::Get(FVector const& P, FThing* T) const { return 1; }\nvoid ATest::Use() { Get(X, Y); ATest(1); }\n'

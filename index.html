@@ -105,16 +105,21 @@ function inspect(name,source,issue){
     warn(m.index,'Dereference after assigning nullptr.');
   for(const m of code.matchAll(/\b(\w+)\s*\[\s*(?:-1|\1\.Num\(\))\s*\]/g))
     warn(m.index,'Check index with IsValidIndex.');
-  const first=code.search(/^[ \t]*U(?:CLASS|STRUCT|INTERFACE|ENUM)\s*\(/m);
+  const header=name.split(/[\\/]/).pop().replace(/\.h(pp)?$/i,'')+'.generated.h';
+  // UENUM alone needs no generated header, but one that is there must be last.
+  const first=code.search(clean.includes('"'+header+'"')?/^[ \t]*U(?:CLASS|STRUCT|INTERFACE|ENUM)\s*\(/m:/^[ \t]*U(?:CLASS|STRUCT|INTERFACE)\s*\(/m);
   if(first>=0){
-    const header=name.split(/[\\/]/).pop().replace(/\.h(pp)?$/i,'')+'.generated.h';
-    let generated=-1,last=-1,copies=0;
-    for(const inc of clean.matchAll(/^[ \t]*#[ \t]*include[ \t]*["<]([^">\n]+)[">]/gm)){
-      last=inc.index;
-      if(inc[1]===header){generated=last;copies++;}
+    const found=[];let depth=0;
+    for(const inc of clean.matchAll(/^[ \t]*#[ \t]*(?:(if|endif)|include[ \t]*["<]([^">\n]+)[">])/gm)){
+      if(inc[1]==='if')depth++;else if(inc[1])depth--;
+      else found.push({name:inc[2],at:inc.index,depth});
     }
+    const own=found.filter(x=>x.name===header),copies=own.length;
+    const generated=copies?own[copies-1].at:-1,level=Math.max(...own.map(x=>x.depth));
+    // UHT skips includes in a nested #if.
+    const last=Math.max(-1,...found.filter(x=>x.depth<=level).map(x=>x.at));
     if(generated<0)warn(first,'Missing #include "'+header+'"');
-    else if(copies>1&&!/^\s*#\s*(if|else|elif|endif)/m.test(code))warn(generated,'Duplicate generated include.');
+    else if(copies>1&&!/^\s*#\s*(if|else|elif|endif)/m.test(code.slice(own[0].at,own[1].at)))warn(generated,'Duplicate generated include.');
     else if(generated!==last)warn(generated,'Move the generated include after all other includes.');
   }
   for(const decl of code.matchAll(/^[ \t]*U(?:CLASS|STRUCT)\s*\([^;{}]*?\)\s*(?:class|struct)\s+(?:\w+_API\s+)?(\w+)[^;{}]*\{/gm)){
@@ -126,14 +131,14 @@ function inspect(name,source,issue){
       warn(decl.index,decl[1]+': missing GENERATED_BODY().');
   }
   const flags=spec=>new Set(spec.replace(/\([^()]*\)/g,'').toLowerCase().split(',').map(x=>x.trim()));
-  for(const prop of code.matchAll(/\bUPROPERTY\s*\(((?:[^()]|\([^()]*\))*)\)/g)){
+  for(const prop of code.matchAll(/\bUPROPERTY\s*\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/g)){
     const attrs=flags(prop[1]);
     if(attrs.has('blueprintreadonly')&&attrs.has('blueprintreadwrite'))
       warn(prop.index,'Choose either BlueprintReadOnly or BlueprintReadWrite.');
     if([...attrs].filter(x=>/^(edit|visible)(anywhere|instanceonly|defaultsonly)$/.test(x)).length>1)
       warn(prop.index,'Choose only one Edit or Visible property specifier.');
   }
-  for(const fn of code.matchAll(/\bUFUNCTION\s*\(((?:[^()]|\([^()]*\))*)\)\s*([^;{}()]+)\(/g)){
+  for(const fn of code.matchAll(/\bUFUNCTION\s*\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\s*([^;{}()]+)\(/g)){
     const spec=flags(fn[1]);
     const targets=['server','client','netmulticast'].filter(x=>spec.has(x));
     if(!targets.length)continue;
@@ -179,6 +184,7 @@ function suggest(name,text){
     }
     last=i;
   }
+  if(!remove.length&&!lines.some(x=>/^\s*U(CLASS|STRUCT|INTERFACE)\s*\(/.test(x)))return;
   if(last<0||(remove.length===1&&last===remove[0]))return;
   const include='#include "'+header+'"';
   const diff=remove.map(i=>'- '+(i+1)+'  '+lines[i]).concat('+ '+(last+2-remove.length)+'  '+include);

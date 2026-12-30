@@ -40,6 +40,16 @@ with sync_playwright() as pw:
         page.fill("#code", '#include "Example.generated.h"\nUCLASS()\nclass AExample { GENERATED_BODY() };')
         page.click("#check")
         page.wait_for_selector("text=0 findings")
+        for code, expected in (
+            ('UENUM()\nenum class EKind : uint8 { A };', 0),
+            ('#include "Example.generated.h"\n#if NEW\n#include "Other.h"\n#endif\nUCLASS()\nclass AExample { GENERATED_BODY() };', 0),
+            ('#include "Example.generated.h"\n#include "Other.h"\nUCLASS()\nclass AExample { GENERATED_BODY() };', 1),
+            ('UCLASS()\nclass AExample { GENERATED_BODY() };', 1),
+            ('#include "Example.generated.h"\nUENUM()\nenum class EKind : uint8 { A };', 0)):
+            page.fill("#code", code)
+            page.click("#check")
+            page.wait_for_selector("#check:enabled")
+            page.wait_for_selector(f"text={expected} finding")
         with page.expect_download() as download:
             page.click("#save")
         assert "0 findings" in download.value.path().read_text()
