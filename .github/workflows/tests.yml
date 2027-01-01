@@ -130,7 +130,7 @@ jobs:
           gh run download "$GITHUB_RUN_ID" -n UnrealCheck-VSCode -D public
           test -s windows/UnrealCheck.exe
           test -s public/UnrealCheck.vsix
-          cp -r LICENSE README.md ASSISTANT.md PROJECT_TOOLS.md GAME_TOOLS.md examples windows/
+          cp -r LICENSE README.md REFERENCE.md ASSISTANT.md PROJECT_TOOLS.md GAME_TOOLS.md examples windows/
           (cd windows && zip -qr ../public/UnrealCheck-Windows-x64.zip .)
           zip -qr public/UnrealCheck-EditorPlugin.zip UnrealCheck GAME_TOOLS.md LICENSE
           zip -qj public/UnrealCheck-Browser.zip index.html LICENSE
